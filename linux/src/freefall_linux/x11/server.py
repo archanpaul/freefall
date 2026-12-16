@@ -35,6 +35,8 @@ from .windows import Owned, PaintTracker, X11Window
 KEY_PRESS, KEY_RELEASE, BUTTON_PRESS, BUTTON_RELEASE, MOTION_NOTIFY = 2, 3, 4, 5, 6
 VIEWABLE = xp.MapState.Viewable
 ALL_PLANES = 0xFFFFFFFF
+KEYMAP_GRACE_S = 0.1  # before a borrowed keycode is unmapped
+MAX_EXPOSED = 256  # windows inside one target window asked to repaint
 
 
 class X11Error(RuntimeError):
@@ -231,7 +233,7 @@ class X11Capture:
         self.x = x
         self.probe = probe or ProcProbe()
         self.target = target  # Private mode: the only app instance frames may be built from
-        self.redirected: dict[int, int] = {}  # frame -> Damage object; undone on close
+        self.redirected: dict[int, tuple[int, int]] = {}  # frame -> Damage object, client window; undone on close
         self.paint = PaintTracker()
         self.private_ok = self._has_private_extensions()
         if target is not None and not self.private_ok:
@@ -251,10 +253,9 @@ class X11Capture:
         return windows.owned(self.x.list(), self.probe)
 
     def track_target(self, owned: list[Owned], target: TargetBinding) -> None:
-        """Redirect each of the target's frames once, watch it for drawing
-        (Damage) and for map and size changes (StructureNotify), and ask the app
-        to repaint it all. Frames seen before keep their state."""
-        core = self.x.core
+        """Redirect each of the target's frames once and watch it for drawing
+        (Damage) and for map and size changes (StructureNotify). Nothing counts
+        as drawn until `pump` arms the frame. Frames seen before keep their state."""
         for o in owned:
             if o.owner != target or not o.win.viewable or o.win.hidden:
                 continue
@@ -263,32 +264,61 @@ class X11Capture:
             if self.paint.tracked(w.frame):
                 self.paint.update_client(w.frame, client)
                 continue
-            # Read before the redirect: a resize in between leaves a stale size,
-            # so the next ConfigureNotify resets (never the reverse).
-            geo = core.GetGeometry(w.frame).reply()
             self.comp.RedirectWindow(w.frame, composite.Redirect.Automatic, is_checked=True).check()
-            core.ChangeWindowAttributes(w.frame, xp.CW.EventMask, [xp.EventMask.StructureNotify])
-            # Created after the redirect: the server's seed copy is never
-            # reported, only drawing from now on.
+            self.x.core.ChangeWindowAttributes(w.frame, xp.CW.EventMask, [xp.EventMask.StructureNotify])
             dmg_id = self.x.conn.generate_id()
-            self.dmg.Create(dmg_id, w.frame, damage.ReportLevel.BoundingBox)
-            core.ClearArea(True, w.id, 0, 0, 0, 0)
-            self.redirected[w.frame] = dmg_id
-            self.paint.track(w.frame, client, (geo.width, geo.height))
+            # Delta rectangles: each newly drawn area once, exactly, and
+            # nothing more once the whole window is drawn.
+            self.dmg.Create(dmg_id, w.frame, damage.ReportLevel.DeltaRectangles)
+            self.redirected[w.frame] = (dmg_id, w.id)
+            self.paint.track(w.frame, client)
 
-    def pump(self) -> None:
-        """Apply every pending Damage, map and configure event."""
-        conn = self.x.conn
-        conn.core.GetInputFocus().reply()  # a round trip: every earlier event is queued
+    def _arm(self, frame: int) -> None:
+        """Start counting what the app draws into a new or resized pixmap.
+
+        The order matters. After the geometry reply, everything the server
+        reported before it is in the queue, the full-window report of
+        Damage.Create included; it is applied while the frame is not armed, so
+        none of it counts. Then the Damage object is emptied and the app is
+        asked to repaint it all. A resize after the reply resets the frame."""
+        dmg_id, client = self.redirected[frame]
+        try:
+            geo = self.x.core.GetGeometry(frame).reply()
+        except xcffib.Error:
+            return  # gone: its DestroyNotify is on the way
+        self.paint.set_size(frame, (geo.width, geo.height))
+        self._drain()
+        if not self.paint.tracked(frame):
+            return
+        self.paint.arm(frame)
+        self.dmg.Subtract(dmg_id, 0, 0)
+        self._expose(client)
+
+    def _expose(self, window: int) -> None:
+        """Ask the app to repaint a window and every window inside it (an
+        Expose of the parent does not reach its children)."""
+        todo, seen = [window], 0
+        while todo and seen < MAX_EXPOSED:
+            w = todo.pop()
+            seen += 1
+            self.x.core.ClearArea(True, w, 0, 0, 0, 0)
+            try:
+                todo.extend(self.x.core.QueryTree(w).reply().children)
+            except xcffib.Error:
+                pass
+
+    def _drain(self) -> None:
+        """Apply every event received so far."""
         while True:
-            e = conn.poll_for_event()
+            try:
+                e = self.x.conn.poll_for_event()
+            except xcffib.Error:
+                continue  # an unchecked request on a window that just closed
             if e is None:
-                break
+                return
             if isinstance(e, damage.NotifyEvent):
                 a = e.area
                 self.paint.on_damage(e.drawable, (a.x, a.y, a.width, a.height))
-                # Re-arm: at bounding-box level the next report comes after a subtract.
-                self.dmg.Subtract(e.damage, 0, 0)
             elif isinstance(e, xp.MapNotifyEvent | xp.UnmapNotifyEvent):
                 self.paint.on_map_change(e.window)
             elif isinstance(e, xp.ConfigureNotifyEvent):
@@ -296,7 +326,16 @@ class X11Capture:
             elif isinstance(e, xp.DestroyNotifyEvent):
                 self.paint.forget(e.window)
                 self.redirected.pop(e.window, None)
-        conn.flush()
+
+    def pump(self) -> None:
+        """Apply every pending Damage, map and configure event, and arm the
+        frames that are new or got a new pixmap."""
+        self.x.core.GetInputFocus().reply()  # a round trip: every earlier event is queued
+        self._drain()
+        for frame in self.paint.unarmed():
+            if frame in self.redirected:
+                self._arm(frame)
+        self.x.conn.flush()
 
     def _full(self, plan: CapturePlan) -> Canvas:
         x, y, w, h = (round(v) for v in plan.region)
@@ -328,17 +367,12 @@ class X11Capture:
                 img = self.x.image(pixmap, visual, w.offset[0], w.offset[1], cw, ch)
             finally:
                 self.x.core.FreePixmap(pixmap)
-            r = pixels.to_canvas(w.rect, plan.region, size)
-            clip = next(
-                (
-                    c
-                    for c in (pixels.to_canvas(k, plan.region, size) for k in plan.keep)
-                    if c[0] >= r[0] and c[1] >= r[1] and c[0] + c[2] <= r[0] + r[2] and c[1] + c[3] <= r[1] + r[3]
-                ),
-                None,
-            )
-            if clip is None:
+            # Its own planned rect (private_sources matched it), not just any
+            # planned rect that fits inside it: that could be a smaller window's.
+            kept = windows.clip(tuple(float(v) for v in w.rect), display)
+            if kept is None or kept not in plan.keep:
                 raise X11Error("window outside the plan")
+            clip = pixels.to_canvas(kept, plan.region, size)
             dx, dy = round(w.rect[0] - plan.region[0]), round(w.rect[1] - plan.region[1])
             reads.append((w.frame, (img, dx, dy, clip)))
         # A resize or remap between the pump above and a read makes that read a
@@ -363,7 +397,7 @@ class X11Capture:
         return self._private(self.target, plan, bounds), self.target
 
     def close(self) -> None:
-        for w, dmg_id in self.redirected.items():
+        for w, (dmg_id, _) in self.redirected.items():
             try:
                 self.dmg.Destroy(dmg_id)
                 self.comp.UnredirectWindow(w, composite.Redirect.Automatic)
@@ -402,7 +436,10 @@ class X11Capture:
         return windows.private_infos(owned, self.target, lambda f: tracked and self.paint.painted(f))
 
     def grab(self, display: int, plan: CapturePlan) -> Frame:
-        canvas, owner = self.grab_canvas(display, plan)
+        try:
+            canvas, owner = self.grab_canvas(display, plan)
+        except xcffib.XcffibException as e:
+            raise _x(e) from None
         canvas = canvas.fit_width(pixels.MAX_FRAME_WIDTH)
         return Frame(canvas.jpeg(pixels.JPEG_QUALITY), canvas.width, canvas.height, owner)
 
@@ -422,15 +459,19 @@ class XTestInput:
         except Exception:  # noqa: BLE001
             raise X11Error("the X server lacks XTest") from None
         self.held_state = Held()
+        # Spare keycodes mapped to a character the layout lacks: keysym -> keycode.
+        self.borrowed: dict[int, int] = {}
 
     def name(self) -> str:
         return "xtest"
 
     def _user_holds_modifier(self) -> bool:
         keys = list(self.x.core.QueryKeymap().reply().keys)
+        # The agent's own `hold shift` is not the user's.
+        mine = {self._keycode(keysyms.keysym(k))[0] for k in self.held_state.keys}
         for sym in keysyms.MODIFIERS:
             for code, _ in self.x.keycodes_for(sym):
-                if keys[code // 8] & (1 << (code % 8)):
+                if code not in mine and keys[code // 8] & (1 << (code % 8)):
                     return True
         return False
 
@@ -440,43 +481,64 @@ class XTestInput:
     def _sync(self) -> None:
         self.x.core.GetInputFocus().reply()
 
-    def _key(self, sym: int, press: bool) -> None:
-        kind = KEY_PRESS if press else KEY_RELEASE
+    def _keycode(self, sym: int) -> tuple[int | None, bool]:
+        """The keycode to press for `sym`, and whether it needs Shift."""
+        if sym in self.borrowed:
+            return self.borrowed[sym], False
         codes = sorted(self.x.keycodes_for(sym), key=lambda c: c[1])
-        if codes:
-            code, shift = codes[0]
-            shift_code = None
-            if shift:
-                sc = self.x.keycodes_for(keysyms.SHIFT)
-                shift_code = sc[0][0] if sc else None
-            if shift_code is not None and press:
-                self._fake(KEY_PRESS, shift_code)
-            self._fake(kind, code)
-            if shift_code is not None and not press:
-                self._fake(KEY_RELEASE, shift_code)
-            return
-        # Not on the keyboard: borrow an unused keycode for this keysym, as
-        # xdotool does, and give it back after the release.
+        return codes[0] if codes else (None, False)
+
+    def _key(self, sym: int, press: bool) -> None:
+        code, shift = self._keycode(sym)
+        if code is None:
+            if not press:
+                return  # never went down
+            code = self._borrow(sym)
+        shift_code = None
+        if shift and "shift" not in self.held_state.keys:
+            sc = self.x.keycodes_for(keysyms.SHIFT)
+            shift_code = sc[0][0] if sc else None
+        if shift_code is not None and press:
+            self._fake(KEY_PRESS, shift_code)
+        self._fake(KEY_PRESS if press else KEY_RELEASE, code)
+        if shift_code is not None and not press:
+            self._fake(KEY_RELEASE, shift_code)
+
+    def _borrow(self, sym: int) -> int:
+        """Map an unused keycode to a keysym that is not on the keyboard, as
+        xdotool does. `_give_back` unmaps it."""
+        code = self._spare()
+        if code is None:
+            self._give_back()  # a long text: reuse the keycodes already typed with
+            code = self._spare()
+        if code is None:
+            raise I.InputError("bad_command: no free keycode for this character")
+        self._map(code, sym)
+        self.borrowed[sym] = code
+        self._sync()
+        return code
+
+    def _spare(self) -> int | None:
         lo, per, syms = self.x.keyboard_map()
         per = max(per, 1)
-        spare = next(
-            (lo + i for i in reversed(range(len(syms) // per)) if all(s == 0 for s in syms[i * per : i * per + per])),
-            None,
-        )
-        if spare is None:
-            raise I.InputError("bad_command: no free keycode for this character")
+        rows = range(len(syms) // per)
+        return next((lo + i for i in reversed(rows) if not any(syms[i * per : i * per + per])), None)
 
-        def set_(s: int) -> None:
-            self.x.core.ChangeKeyboardMapping(1, spare, per, [s] * per, is_checked=True).check()
+    def _map(self, code: int, sym: int) -> None:
+        per = max(self.x.keyboard_map()[1], 1)
+        self.x.core.ChangeKeyboardMapping(1, code, per, [sym] * per, is_checked=True).check()
 
-        if press:
-            set_(sym)
-            self._sync()
-            self._fake(kind, spare)
-        else:
-            self._fake(kind, spare)
-            self._sync()
-            set_(0)
+    def _give_back(self) -> None:
+        """Unmap the borrowed keycodes that are not held down. Apps look a key
+        up after they receive it, so they get a moment to do that first."""
+        held = {keysyms.keysym(k) for k in self.held_state.keys}
+        done = [sym for sym in self.borrowed if sym not in held]
+        if not done:
+            return
+        self._sync()
+        time.sleep(KEYMAP_GRACE_S)
+        for sym in done:
+            self._map(self.borrowed.pop(sym), 0)
 
     def _post_ops(self, events: list[PlannedEvent]) -> None:
         for op in I.ops(events):
@@ -505,6 +567,7 @@ class XTestInput:
             for e in events:
                 self._post_ops([e])
                 self.held_state.apply(e)
+            self._give_back()
         except Exception:
             self.release_all()
             raise
@@ -518,6 +581,7 @@ class XTestInput:
         self.held_state.clear()
         try:
             self._post_ops(ups)
+            self._give_back()
         except Exception:  # noqa: BLE001 - letting go is best effort
             pass
         return names_
@@ -550,6 +614,14 @@ RAW_TYPES = {
 def start_monitor(m: monitor.ChannelMonitor, display: str | None = None) -> threading.Thread:
     """Start the XInput2 raw-event monitor on its own connection and thread."""
     x = X11(display)
+    try:
+        return _start_monitor(m, x)
+    except xcffib.XcffibException as e:
+        x.close()
+        raise _x(e) from None
+
+
+def _start_monitor(m: monitor.ChannelMonitor, x: X11) -> threading.Thread:
     xi = x.conn(xinput.key)
     try:
         v = xi.XIQueryVersion(2, 2).reply()

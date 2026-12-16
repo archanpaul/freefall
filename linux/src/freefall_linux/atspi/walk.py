@@ -9,11 +9,15 @@ use a scripted one. Rules it keeps:
   never read: for them only the pid of the connection is asked.
 - Password text is never read: no Text call is made on it, and nothing under
   it is walked or listed.
-- Hidden subtrees (no SHOWING state) are skipped, and the walk is capped.
+- Hidden subtrees (no SHOWING state) are skipped, and the walk is capped in
+  nodes, depth and time. It ends at the first call that times out: the session
+  handles Esc twice only between reads, so a hung application must not hold it.
 """
 
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -103,6 +107,10 @@ class NodeInfo:
         return any(i == iface or i.rsplit(".", 1)[-1] == iface for i in self.interfaces)
 
 
+class SourceTimeout(Exception):
+    """A source call the application did not answer in time."""
+
+
 class Source(Protocol):
     """The D-Bus side of AT-SPI. The walk calls `text` only for nodes that are
     not password text."""
@@ -124,6 +132,7 @@ class Source(Protocol):
 MAX_NODES = 3000
 MAX_DEPTH = 48
 MAX_TEXT = 500
+MAX_SECONDS = 3.0  # one read; what was read by then is used
 PRESS_ACTIONS = ("click", "press", "activate", "toggle", "jump", "open")
 
 
@@ -169,12 +178,15 @@ def target_apps(src: Source, target: TargetBinding, probe: ProcessProbe) -> list
 
 
 class _Walk:
-    def __init__(self, src: Source, target: TargetBinding, probe: ProcessProbe, buses, region, frame) -> None:
+    def __init__(self, src: Source, target: TargetBinding, probe: ProcessProbe, buses, region, frame, clock) -> None:
         self.src, self.target, self.probe = src, target, probe
         self.buses: dict[str, bool] = buses  # every bus name met so far, and whether it is the target's
         self.region, self.frame = region, frame
         self.nodes = 0
         self.listed: list[Listed] = []
+        self.clock = clock
+        self.deadline = clock() + MAX_SECONDS
+        self.hung = False
 
     def owned_by_target(self, bus: str) -> bool:
         """A child can live on another connection (an embedded plug): it is
@@ -184,11 +196,14 @@ class _Walk:
         return self.buses[bus]
 
     def node(self, obj: ObjRef, depth: int) -> AxNode | None:
-        if depth > MAX_DEPTH or self.nodes >= MAX_NODES:
+        if depth > MAX_DEPTH or self.nodes >= MAX_NODES or self.hung or self.clock() >= self.deadline:
             return None
         self.nodes += 1
         try:
             info = self.src.info(obj)
+        except SourceTimeout:
+            self.hung = True
+            return None
         except Exception:
             return None
         # The application root has no SHOWING state; below it, hidden subtrees
@@ -202,7 +217,10 @@ class _Walk:
         # Password text: no Text call, no children, never listed.
         text = None
         if not secure and norm in ("field", "terminal") and info.has("Text"):
-            text = self.src.text(obj, MAX_TEXT)
+            try:
+                text = self.src.text(obj, MAX_TEXT)
+            except SourceTimeout:
+                self.hung = True
         n = AxNode(
             role=norm,
             title=_some(info.name),
@@ -213,11 +231,14 @@ class _Walk:
             owner=self.target,
             rect=rect,
         )
-        if secure:
+        if secure or self.hung:
             return n
         self.listed.append(Listed(norm, n.title, n.label, rect, obj))
         try:
             kids = self.src.children(obj)
+        except SourceTimeout:
+            self.hung = True
+            kids = []
         except Exception:
             kids = []
         for child in kids:
@@ -230,12 +251,17 @@ class _Walk:
 
 
 def read_tree(
-    src: Source, target: TargetBinding, probe: ProcessProbe, region: Rect, frame: tuple[int, int]
+    src: Source,
+    target: TargetBinding,
+    probe: ProcessProbe,
+    region: Rect,
+    frame: tuple[int, int],
+    clock: Callable[[], float] = time.monotonic,
 ) -> tuple[list[AxNode], list[Listed]]:
     """Walk the target's applications into nodes (rects in frame pixels), and
     the objects behind every listable node."""
     apps = target_apps(src, target, probe)
-    w = _Walk(src, target, probe, {a.bus: True for a in apps}, region, frame)
+    w = _Walk(src, target, probe, {a.bus: True for a in apps}, region, frame, clock)
     roots = [n for n in (w.node(a, 0) for a in apps) if n is not None]
     return roots, w.listed
 

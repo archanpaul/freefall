@@ -1,6 +1,6 @@
 # Weekly, grouped update pull requests for the workflows' actions, the Python
-# pins (pyproject.toml, the CI tools' lock) and the Rust lock. Every bump still
-# passes the full merge gate (make ci) before it lands.
+# pins (pyproject.toml, linux/pyproject.toml, the CI tools' lock) and the Rust
+# lock. Every bump still passes the full merge gate (make ci) before it lands.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -15,7 +15,8 @@ updates:
         patterns: ["*"]
 
   - package-ecosystem: pip
-    directories: ["/", "/scripts/ci"]
+    # /linux pins some of the same packages, and gate.py pins wants one version of each.
+    directories: ["/", "/linux", "/scripts/ci"]
     schedule:
       interval: weekly
       day: monday

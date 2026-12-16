@@ -120,8 +120,14 @@ def test_a_window_counts_only_after_damage_covers_it_and_again_after_map_or_resi
     assert not t.painted(7), "untracked is never painted"
     t.on_damage(7, (0, 0, 100, 100))
     assert not t.painted(7), "damage before tracking does not count"
-    t.track(7, (0, 20, 400, 300), (400, 320))
+    t.track(7, (0, 20, 400, 300))
+    t.set_size(7, (400, 320))
     assert not t.painted(7), "freshly redirected: seeded from the screen"
+    t.on_damage(7, (0, 0, 400, 320))
+    assert not t.painted(7), "the report of Damage.Create itself does not count"
+    assert t.unarmed() == [7]
+    t.arm(7)
+    assert not t.painted(7) and t.unarmed() == []
     t.on_damage(7, (0, 20, 400, 150))
     assert not t.painted(7), "half the client area drawn"
     t.on_damage(7, (0, 170, 400, 150))
@@ -132,9 +138,13 @@ def test_a_window_counts_only_after_damage_covers_it_and_again_after_map_or_resi
     t.on_configure(7, 500, 320)
     assert not t.painted(7), "resized: new pixmap"
     t.on_damage(7, (0, 0, 500, 320))
+    assert not t.painted(7), "pixels the resize copied do not count"
+    t.arm(7)
+    t.on_damage(7, (0, 0, 500, 320))
     assert t.painted(7)
     t.on_map_change(7)
     assert not t.painted(7), "remapped after a minimize"
+    t.arm(7)
     t.on_damage(7, (0, 0, 500, 320))
     t.update_client(7, (0, 20, 400, 300))
     assert t.painted(7), "same client area"
@@ -144,10 +154,28 @@ def test_a_window_counts_only_after_damage_covers_it_and_again_after_map_or_resi
     assert not t.tracked(7)
 
 
+def test_updates_in_opposite_corners_do_not_vouch_for_the_middle():
+    t = PaintTracker()
+    t.track(7, (0, 0, 300, 200))
+    t.arm(7)
+    t.on_damage(7, (0, 0, 20, 20))
+    t.on_damage(7, (280, 180, 20, 20))
+    assert not t.painted(7), "their bounding box covers the window, they do not"
+    t.on_damage(7, (0, 0, 300, 150))
+    t.on_damage(7, (0, 150, 280, 50))
+    assert not t.painted(7), "a strip is still missing"
+    t.on_damage(7, (270, 140, 30, 45))
+    assert t.painted(7)
+
+
 def test_a_resize_right_after_tracking_unpaints_and_drops_what_was_read():
     t = PaintTracker()
-    t.track(7, (0, 20, 400, 300), (400, 320))
-    t.track(8, (0, 0, 200, 100), (200, 100))
+    t.track(7, (0, 20, 400, 300))
+    t.track(8, (0, 0, 200, 100))
+    t.set_size(7, (400, 320))
+    t.set_size(8, (200, 100))
+    t.arm(7)
+    t.arm(8)
     t.on_damage(7, (0, 0, 400, 320))
     t.on_damage(8, (0, 0, 200, 100))
     assert t.painted(7) and t.painted(8)
@@ -165,7 +193,9 @@ def test_no_frame_is_sent_after_a_resize_right_after_tracking():
     own = owned([win(1, 10, (100, 100, 400, 300))], fakes.FakeProbe({10: 100}))
     frame = own[0].win.frame
     paint = PaintTracker()
-    paint.track(frame, (0, 0, 400, 300), (400, 300))
+    paint.track(frame, (0, 0, 400, 300))
+    paint.set_size(frame, (400, 300))
+    paint.arm(frame)
     paint.on_damage(frame, (0, 0, 400, 300))
     paint.on_configure(frame, 500, 300)
     backends, h = fakes.backends(tgt)
@@ -178,6 +208,7 @@ def test_no_frame_is_sent_after_a_resize_right_after_tracking():
     cl.start(1.0)
     assert not cl.capture_once(), "the resized window is not painted: no frame"
     assert h.capture.grabs == 0, "nothing was grabbed or sent"
+    paint.arm(frame)
     paint.on_damage(frame, (0, 0, 500, 300))
     assert private_infos(own, tgt, paint.painted)[0].on_screen
 

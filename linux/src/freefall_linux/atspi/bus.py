@@ -7,7 +7,7 @@ from __future__ import annotations
 from jeepney import DBusAddress, MessageType, Properties, new_method_call
 from jeepney.io.blocking import DBusConnection, open_dbus_connection
 
-from .walk import NodeInfo, ObjRef
+from .walk import NodeInfo, ObjRef, SourceTimeout
 
 REGISTRY = "org.a11y.atspi.Registry"
 ROOT = "/org/a11y/atspi/accessible/root"
@@ -16,6 +16,7 @@ COMPONENT = "org.a11y.atspi.Component"
 TEXT = "org.a11y.atspi.Text"
 EDITABLE = "org.a11y.atspi.EditableText"
 ACTION = "org.a11y.atspi.Action"
+APPLICATION = "org.a11y.atspi.Application"
 COORD_SCREEN = 0  # ATSPI_COORD_TYPE_SCREEN
 CALL_TIMEOUT = 1.5  # a busy application must not stall the client
 
@@ -24,10 +25,25 @@ class AtspiError(RuntimeError):
     pass
 
 
+class AtspiTimeout(AtspiError, SourceTimeout):
+    """No answer in time: the application hangs. The walk stops on it."""
+
+
+def insert_length(toolkit: str, text: str) -> int:
+    """`InsertText`'s length argument. GTK, and everything else that goes
+    through ATK, reads it as UTF-8 bytes and cuts the text there; Qt resizes
+    the string to it, in UTF-16 units."""
+    if toolkit.strip().lower().startswith("qt"):
+        return len(text.encode("utf-16-le")) // 2
+    return len(text.encode())
+
+
 def _reply(conn: DBusConnection, msg) -> tuple:
     try:
         r = conn.send_and_get_reply(msg, timeout=CALL_TIMEOUT)
-    except Exception as e:  # noqa: BLE001 - timeouts, a closed connection
+    except TimeoutError:
+        raise AtspiTimeout("at-spi: the application does not answer") from None
+    except Exception as e:  # noqa: BLE001 - a closed connection
         raise AtspiError(f"at-spi: {e}") from None
     if r.header.message_type == MessageType.error:
         raise AtspiError(f"at-spi: {r.header.fields.get(4, 'error')} {r.body}")
@@ -125,12 +141,16 @@ class DbusSource:
         if COMPONENT in interfaces:
             try:
                 extents = tuple(self.call(b, p, COMPONENT, "GetExtents", "u", (COORD_SCREEN,))[0])
+            except AtspiTimeout:
+                raise
             except AtspiError:
                 extents = None
 
         def text_prop(name: str) -> str:
             try:
                 return self.prop(b, p, ACCESSIBLE, name)
+            except AtspiTimeout:
+                raise
             except AtspiError:
                 return ""
 
@@ -151,6 +171,8 @@ class DbusSource:
     def text(self, o: ObjRef, max_chars: int) -> str | None:
         try:
             return self.call(o.bus, o.path, TEXT, "GetText", "ii", (0, max_chars))[0]
+        except AtspiTimeout:
+            raise
         except AtspiError:
             return None
 
@@ -183,5 +205,10 @@ class DbusSource:
                 caret = int(self.prop(o.bus, o.path, TEXT, "CharacterCount"))
             except AtspiError:
                 caret = 0
-        if not self.call(o.bus, o.path, EDITABLE, "InsertText", "isi", (caret, text, len(text)))[0]:
+        try:
+            toolkit = str(self.prop(o.bus, ROOT, APPLICATION, "ToolkitName"))
+        except AtspiError:
+            toolkit = ""
+        length = insert_length(toolkit, text)
+        if not self.call(o.bus, o.path, EDITABLE, "InsertText", "isi", (caret, text, length))[0]:
             raise AtspiError("bad_command: the field refused the text")

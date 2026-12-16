@@ -97,31 +97,31 @@ def private_sources(
     return sorted(out, key=lambda w: order.index(w.id))
 
 
-def _union(a: IRect, b: IRect) -> IRect:
-    x1, y1 = min(a[0], b[0]), min(a[1], b[1])
-    x2, y2 = max(a[0] + a[2], b[0] + b[2]), max(a[1] + a[3], b[1] + b[3])
-    return (x1, y1, x2 - x1, y2 - y1)
-
-
-def _contains(outer: IRect, inner: IRect) -> bool:
-    return (
-        outer[0] <= inner[0]
-        and outer[1] <= inner[1]
-        and outer[0] + outer[2] >= inner[0] + inner[2]
-        and outer[1] + outer[3] >= inner[1] + inner[3]
-    )
+def _subtract(a: IRect, b: IRect) -> list[IRect]:
+    """What is left of `a` without `b`, as up to four rectangles."""
+    x1, y1 = max(a[0], b[0]), max(a[1], b[1])
+    x2, y2 = min(a[0] + a[2], b[0] + b[2]), min(a[1] + a[3], b[1] + b[3])
+    if x2 <= x1 or y2 <= y1:
+        return [a]
+    parts = [
+        (a[0], a[1], a[2], y1 - a[1]),
+        (a[0], y2, a[2], a[1] + a[3] - y2),
+        (a[0], y1, x1 - a[0], y2 - y1),
+        (x2, y1, a[0] + a[2] - x2, y2 - y1),
+    ]
+    return [p for p in parts if p[2] > 0 and p[3] > 0]
 
 
 @dataclass
 class _Paint:
     client: IRect  # client area inside the frame
-    size: tuple[int, int]  # frame size when tracking started, then from ConfigureNotify
-    covered: IRect | None = None  # bounding box of the damage since the last reset
-    painted: bool = False
+    size: tuple[int, int] = (0, 0)  # frame size, then from ConfigureNotify
+    armed: bool = False  # damage counts only from `arm` on
+    missing: list[IRect] = field(default_factory=list)  # client area not drawn yet
 
     def reset(self) -> None:
-        self.covered = None
-        self.painted = False
+        self.armed = False
+        self.missing = [self.client]
 
 
 T = TypeVar("T")
@@ -135,21 +135,45 @@ class PaintTracker:
     after a minimize, resize), the server seeds the pixmap from the screen,
     other windows stacked on top included. A frame may use the window only
     after the Damage extension has reported drawing, made after that moment,
-    that covers the whole client area. Until then the window counts as not on
-    screen, so Private mode sends no frame of it."""
+    on every part of the client area: the exact area, not its bounding box, so
+    two small updates in opposite corners do not vouch for what is between.
+
+    Creating a Damage object reports the whole window at once, drawn or not,
+    and a resize may copy old pixels along. So a new or reset frame ignores
+    damage until `arm`, which the caller calls once it has read everything
+    reported so far and right before it clears the Damage object. Until it is
+    painted the window counts as not on screen: Private mode sends no frame of it."""
 
     frames: dict[int, _Paint] = field(default_factory=dict)
 
     def tracked(self, frame: int) -> bool:
         return frame in self.frames
 
-    def track(self, frame: int, client: IRect, size: tuple[int, int]) -> None:
-        """Start tracking right after redirecting the frame (and creating its
-        Damage object); `size` is its geometry, so the first resize counts."""
-        self.frames[frame] = _Paint(tuple(client), tuple(size))
+    def track(self, frame: int, client: IRect) -> None:
+        """Start tracking a frame just redirected; not armed yet."""
+        p = _Paint(tuple(client))
+        p.reset()
+        self.frames[frame] = p
 
     def forget(self, frame: int) -> None:
         self.frames.pop(frame, None)
+
+    def unarmed(self) -> list[int]:
+        return [f for f, p in self.frames.items() if not p.armed]
+
+    def set_size(self, frame: int, size: tuple[int, int]) -> None:
+        """The frame's geometry, read before the events queued so far are
+        applied: the last ConfigureNotify among them wins."""
+        p = self.frames.get(frame)
+        if p is not None:
+            p.size = tuple(size)
+
+    def arm(self, frame: int) -> None:
+        """Damage reported from here on is the app drawing into this pixmap."""
+        p = self.frames.get(frame)
+        if p is not None:
+            p.reset()
+            p.armed = True
 
     def update_client(self, frame: int, client: IRect) -> None:
         """The listing saw the client area at `client`: a move or resize inside
@@ -162,10 +186,8 @@ class PaintTracker:
     def on_damage(self, frame: int, area: IRect) -> None:
         """DamageNotify with `area` relative to the frame."""
         p = self.frames.get(frame)
-        if p is not None:
-            p.covered = tuple(area) if p.covered is None else _union(p.covered, tuple(area))
-            if _contains(p.covered, p.client):
-                p.painted = True
+        if p is not None and p.armed:
+            p.missing = [part for m in p.missing for part in _subtract(m, area)]
 
     def on_map_change(self, frame: int) -> None:
         """MapNotify or UnmapNotify: the pixmap is new or gone."""
@@ -183,7 +205,7 @@ class PaintTracker:
 
     def painted(self, frame: int) -> bool:
         p = self.frames.get(frame)
-        return p is not None and p.painted
+        return p is not None and p.armed and not p.missing
 
     def keep_painted(self, reads: list[tuple[int, T]]) -> list[T]:
         """Pixels read per frame, kept only for frames still painted. Called

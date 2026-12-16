@@ -626,3 +626,23 @@ def test_stop_cuts_a_wait_short_and_drops_what_follows():
     assert brain.idle()
     once = ["key_down shift", "key_up shift"]
     assert posted(h) == once + once, "never `press a`"
+
+
+def test_a_failed_grab_or_tree_costs_that_frame_not_the_session():
+    target = TargetBinding(4242, 1)
+    backends, h = fakes.backends(target)
+    client_end, _brain_end = mem_pair()
+    cl = Client(ClientConfig("test/0", scope=Private(1, target, "Fixture")), client_end, backends)
+    grab, tree = h.capture.grab, h.ax.tree
+
+    def fails(*_):
+        raise RuntimeError("a planned window is no longer the target's")
+
+    h.capture.grab = fails
+    assert not cl.capture_once(), "no frame this time"
+    assert "no longer the target's" in cl.log[-1]
+    h.capture.grab, h.ax.tree = grab, fails
+    assert cl.capture_once(), "the next cycle sends one, without a table"
+    assert not cl.tables
+    h.ax.tree = tree
+    assert cl.capture_once() and cl.tables

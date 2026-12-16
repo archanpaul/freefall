@@ -9,6 +9,7 @@ import pytest
 
 from freefall_linux import fakes
 from freefall_linux.atspi import walk as W
+from freefall_linux.atspi.bus import insert_length
 from freefall_linux.atspi.ax import AtspiAx, NoAccessibility
 from freefall_linux.backend import FOCUS, PRESS, Insert
 from freefall_linux.privacy import AxNode, TargetBinding, element_table
@@ -184,3 +185,43 @@ def test_acts_on_the_listed_object_and_refuses_stale_ones():
     with pytest.raises(RuntimeError, match="no_target_app"):
         NoAccessibility().act(TARGET, go, PRESS)
     assert NoAccessibility().tree(TARGET, (0, 0, 1, 1), (1, 1)) == []
+
+
+def test_insert_length_is_what_each_toolkit_reads():
+    text = "caf\u00e9 \U0001f600"
+    assert insert_length("gtk", text) == len(text.encode()) == 10
+    assert insert_length("", text) == 10, "ATK is the rule"
+    assert insert_length("Qt", text) == 7, "UTF-16 units: the emoji is two"
+    assert insert_length("gtk", "Ada") == insert_length("Qt", "Ada") == 3
+
+
+def wide_tree(n: int) -> FakeBus:
+    bus = FakeBus(pids={":1.5": TARGET.pid})
+    kids = [obj(":1.5", f"/b{i}") for i in range(n)]
+    bus.add(obj(":1.5", ROOT), "application", 75, "app", None, kids)
+    for k in kids:
+        bus.add(k, "push button", 43, k.path, (0, 0, 10, 10), [])
+    return bus
+
+
+def test_the_walk_stops_at_the_first_call_a_hung_app_does_not_answer():
+    bus = wide_tree(200)
+    answer = bus.info
+
+    def info(o):
+        n = answer(o)
+        if o.path == "/b3":
+            raise W.SourceTimeout
+        return n
+
+    bus.info = info
+    roots, _ = W.read_tree(bus, TARGET, PROBE, (0.0, 0.0, 10.0, 10.0), (10, 10))
+    assert [c.title for c in roots[0].children] == ["/b0", "/b1", "/b2"], "what was read is kept"
+    assert len(bus.info_reads) == 5, "no further call waits for the hung app"
+
+
+def test_the_walk_has_a_time_budget():
+    bus = wide_tree(200)
+    now = iter(i * 0.5 for i in range(1000))
+    W.read_tree(bus, TARGET, PROBE, (0.0, 0.0, 10.0, 10.0), (10, 10), clock=lambda: next(now))
+    assert len(bus.info_reads) < 10

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -68,6 +69,55 @@ def blue(p) -> bool:
     return p[2] > 150 and p[0] < 100
 
 
+def spare_keycodes(x) -> int:
+    _, per, syms = x.keyboard_map()
+    return sum(not any(syms[i : i + per]) for i in range(0, len(syms), per))
+
+
+class RawApp:
+    """One `fixtures/x11_fixture.py` process."""
+
+    def __init__(self, kind: str) -> None:
+        script = str(ROOT / "linux/fixtures/x11_fixture.py")
+        self.p = subprocess.Popen(
+            [sys.executable, script, kind], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        )
+        pid = int(self.p.stdout.readline())
+        self.target = TargetBinding(pid, ProcProbe().start_time(pid))
+
+    def do(self, command: str) -> None:
+        self.p.stdin.write(command + "\n")
+        self.p.stdin.flush()
+        assert self.p.stdout.readline() == "ok\n"
+
+    def close(self) -> None:
+        self.p.stdin.close()
+        self.p.wait(5)
+
+
+@pytest.fixture
+def raw_app():
+    """Start raw X11 apps, each stacked over the ones before."""
+    started = []
+
+    def start(kind: str) -> RawApp:
+        started.append(RawApp(kind))
+        return started[-1]
+
+    yield start
+    for a in started:
+        a.close()
+
+
+def shown(cap, target) -> bool:
+    return any(w.owner == target and w.on_screen for w in cap.windows())
+
+
+def private_pixels(cap, target):
+    plan = plan_capture(Private(1, target, "raw"), cap.display_bounds(1), cap.windows())
+    return plan, list(cap.grab_canvas(1, plan)[0].image.get_flattened_data())
+
+
 @pytest.fixture(scope="module")
 def apps():
     return binding("FREEFALL_FIXTURE_STATUS"), binding("FREEFALL_OTHER_STATUS")
@@ -80,7 +130,7 @@ def shared():
 
 
 def test_1_the_display_is_nested_not_the_desktop():
-    assert os.environ["DISPLAY"] != ":0" or os.environ.get("FREEFALL_XSERVER") == "xvfb"
+    assert os.environ["DISPLAY"] != ":0" or os.environ["FREEFALL_XSERVER_KIND"] == "xvfb"
     assert os.environ["XDG_SESSION_TYPE"] == "x11" and "WAYLAND_DISPLAY" not in os.environ
 
 
@@ -142,8 +192,8 @@ def test_4_accessibility_reads_the_target_only_and_acts_without_the_pointer(apps
     assert ax.act(target, el("Press me"), PRESS) == "ax-press"
     wait_for("the press", lambda: status("FREEFALL_FIXTURE_STATUS")["pressed"] == 1)
     assert ax.act(target, el("Name"), FOCUS) == "ax-focus"
-    assert ax.act(target, el("Name"), Insert("Ada")) == "ax-insert"
-    wait_for("the text", lambda: "Ada" in status("FREEFALL_FIXTURE_STATUS")["name"])
+    assert ax.act(target, el("Name"), Insert("Ada Café née")) == "ax-insert"
+    wait_for("the whole text", lambda: "Ada Café née" in status("FREEFALL_FIXTURE_STATUS")["name"])
     assert status("FREEFALL_OTHER_STATUS")["pressed"] == 0, "the other app was not touched"
     assert X11().pointer() == shared["pointer_before"], "the pointer did not move"
     ax.src.close()
@@ -173,6 +223,20 @@ def test_5_xtest_types_into_the_nested_server_and_the_monitor_tags_it(apps):
     wait_for("the raw Escape", escape_seen)
     assert all(u.tag == EVENT_TAG for u in seen), f"XTest input is tagged as the agent's: {seen}"
     assert xtest.held() == []
+    # Characters the layout lacks are typed on spare keycodes, more of them
+    # than there are, and every one is given back.
+    free = spare_keycodes(x)
+    before = status("FREEFALL_FIXTURE_STATUS")["name"]
+    text = "".join(chr(0x3042 + i) for i in range(free + 5))
+    xtest.post([Unicode(text)], P.DRIVE, None)
+    wait_for("the Japanese text", lambda: status("FREEFALL_FIXTURE_STATUS")["name"] == before + text)
+    assert spare_keycodes(x) == free, "the borrowed keycodes are unmapped again"
+    # The agent's own held Shift is not the user holding a modifier.
+    xtest.post([KeyDown("shift")], P.DRIVE, None)
+    xtest.post([KeyDown("b"), KeyUp("b")], P.DRIVE, None)
+    assert xtest.held() == ["shift"]
+    wait_for("the shifted key", lambda: status("FREEFALL_FIXTURE_STATUS")["name"] == before + text + "B")
+    assert xtest.release_all() == ["shift"]
     with pytest.raises(Exception, match="background mode"):
         xtest.post([KeyDown("a")], P.BACKGROUND, None)
 
@@ -224,3 +288,47 @@ def test_7_the_whole_client_against_the_brain(apps):
     finally:
         brain.stdin.close()
         brain.wait(10)
+
+
+@pytest.mark.parametrize("kind", ["undrawn", "child", "corners"])
+def test_8_a_window_not_fully_drawn_is_never_in_a_private_frame(raw_app, kind):
+    """Its pixmap still holds what was on the screen: the other app's red."""
+    app = raw_app(kind)
+    raw_app("other")
+    cap = X11Capture(X11(), app.target)
+    try:
+        for _ in range(5):
+            assert not shown(cap, app.target), "the server's own damage report is not the app drawing"
+            time.sleep(0.05)
+        app.do("draw")
+        if kind == "corners":
+            assert not shown(cap, app.target), "two drawn corners are not a drawn window"
+            return
+        wait_for("the drawn window", lambda: shown(cap, app.target))
+        _, px = private_pixels(cap, app.target)
+        assert sum(map(blue, px)) == 300 * 200 and not any(map(red, px))
+        # A resize makes a new pixmap, seeded from the screen again.
+        app.do("resize")
+        for _ in range(5):
+            assert not shown(cap, app.target), "resized and not redrawn"
+            time.sleep(0.05)
+    finally:
+        cap.close()
+
+
+def test_9_a_large_window_over_a_small_one_is_shown_whole_and_a_closing_one_costs_a_frame(raw_app):
+    app = raw_app("two")
+    cap = X11Capture(X11(), app.target)
+    try:
+        wait_for("both windows", lambda: sum(w.owner == app.target and w.on_screen for w in cap.windows()) == 2)
+        plan, px = private_pixels(cap, app.target)
+        assert plan.windows == 2
+        assert sum(map(blue, px)) == 300 * 200, "not clipped to the small window's rect"
+        # The small window closes between the plan and the grab.
+        app.do("destroy")
+        with pytest.raises(RuntimeError):
+            cap.grab(1, plan)
+        wait_for("the window that is left", lambda: shown(cap, app.target))
+        assert cap.grab(1, private_pixels(cap, app.target)[0]).owner == app.target
+    finally:
+        cap.close()

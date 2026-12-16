@@ -177,7 +177,12 @@ class Client:
         # Commands run in this same loop, so every input acknowledged so far
         # was posted before this instant and none during the grab.
         captured = self.now()
-        frame = self.b.capture.grab(display, plan)
+        try:
+            frame = self.b.capture.grab(display, plan)
+        except Exception as e:  # noqa: BLE001 - a window closed or resized meanwhile
+            # No frame this time (never another scope); the next cycle tries again.
+            self.log.append(f"no frame: {e or type(e).__name__}")
+            return False
         if not self.guard.allow(frame.owner, self.b.probe):
             self.log.append(f"capture stopped: {self.guard.tripped or 'guard'}")
             return False
@@ -208,7 +213,11 @@ class Client:
         return True
 
     def _send_table(self, target: TargetBinding, seq: int, region, size: tuple[int, int]) -> None:
-        tree = self.b.ax.tree(target, tuple(region), size)
+        try:
+            tree = self.b.ax.tree(target, tuple(region), size)
+        except Exception as e:  # noqa: BLE001 - the app or its bus did not answer
+            self.log.append(f"no element table: {e or type(e).__name__}")
+            return
         elements, truncated = privacy.element_table(tree, target, size)
         if self.last_table == (elements, size) and self.tables:
             self.send(
@@ -288,7 +297,11 @@ class Client:
             frame = None
             if target is not None and self.frames:
                 m = self.frames[-1][1]
-                tree = self.b.ax.tree(target, m.region, m.frame)
+                try:
+                    tree = self.b.ax.tree(target, m.region, m.frame)
+                except Exception as e:  # noqa: BLE001 - answer the query anyway, with nothing
+                    self.log.append(f"no elements: {e or type(e).__name__}")
+                    tree = []
                 elements = privacy.element_table(tree, target, m.frame)[0]
                 frame = list(m.frame)
             self.send(

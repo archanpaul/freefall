@@ -3,6 +3,7 @@
 # opening one Xephyr window on it.
 #
 #   start_xserver SCRATCH_DIR   sets DISPLAY_NUM and XSERVER_PID, exports DISPLAY
+#                               and FREEFALL_XSERVER_KIND (xephyr or xvfb)
 #
 # Xephyr when the host has a display (DISPLAY, Xwayland on GNOME) and Xephyr
 # is installed; Xvfb otherwise (CI, SSH). FREEFALL_XSERVER=xephyr|xvfb forces one.
@@ -51,6 +52,7 @@ start_xserver() {
   # Everything from here on uses the nested server, as an X11 session.
   # Unsetting WAYLAND_DISPLAY is not enough: libwayland falls back to the
   # default wayland-0 socket, so toolkits must be told to use X11.
+  export FREEFALL_XSERVER_KIND="$kind"
   export DISPLAY=":$DISPLAY_NUM" XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb
   unset WAYLAND_DISPLAY WAYLAND_SOCKET AT_SPI_BUS_ADDRESS
 }
