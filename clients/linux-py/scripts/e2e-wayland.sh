@@ -12,7 +12,7 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 LINUX=$(cd "$HERE/.." && pwd)
-ROOT=$(cd "$LINUX/.." && pwd)
+ROOT=$(cd "$LINUX/../.." && pwd)
 PY=${PY:-$LINUX/.venv/bin/python}
 
 # shellcheck source=xserver.sh

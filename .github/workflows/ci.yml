@@ -171,9 +171,9 @@ jobs:
       - name: AppImage with the bundled brain (built, never uploaded)
         run: clients/linux/packaging/build-appimage.sh
 
-  # The Python Linux client (linux/, standalone) on Fedora: its unit, session
+  # The Python Linux client (clients/linux-py/, standalone) on Fedora: its unit, session
   # and schema tests, then its real X11 and AT-SPI backends under Xvfb against
-  # two GTK windows and the brain with the fake model (make -C linux e2e).
+  # two GTK windows and the brain with the fake model (make -C clients/linux-py e2e).
   # No desktop session in a container, so the test bus is dbus-daemon.
   linux-python:
     name: linux-python
@@ -193,17 +193,17 @@ jobs:
             pipewire-gstreamer
       - name: The client and the brain (Python 3.12)
         run: |
-          python3.12 -m venv linux/.venv
-          linux/.venv/bin/pip install --disable-pip-version-check -e "linux[dev]"
+          python3.12 -m venv clients/linux-py/.venv
+          clients/linux-py/.venv/bin/pip install --disable-pip-version-check -e "clients/linux-py[dev]"
           python3.12 -m venv .venv
           .venv/bin/pip install --disable-pip-version-check -e ".[dev]"
       - name: Unit, session and schema tests, and the client against the brain
-        working-directory: linux
+        working-directory: clients/linux-py
         run: FREEFALL_PYTHON="$GITHUB_WORKSPACE/.venv/bin/python" .venv/bin/python -m pytest -p no:cacheprovider
       - name: Real X11 and AT-SPI backends against Xvfb and two GTK windows
-        run: FREEFALL_XSERVER=xvfb FREEFALL_PYTHON="$GITHUB_WORKSPACE/.venv/bin/python" linux/scripts/e2e.sh
+        run: FREEFALL_XSERVER=xvfb FREEFALL_PYTHON="$GITHUB_WORKSPACE/.venv/bin/python" clients/linux-py/scripts/e2e.sh
       - name: Real Wayland backends against a headless compositor
-        run: FREEFALL_PYTHON="$GITHUB_WORKSPACE/.venv/bin/python" linux/scripts/e2e-wayland.sh
+        run: FREEFALL_PYTHON="$GITHUB_WORKSPACE/.venv/bin/python" clients/linux-py/scripts/e2e-wayland.sh
 
   swift:
     name: swift

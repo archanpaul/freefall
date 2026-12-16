@@ -7,7 +7,7 @@
 start_wayland() {
   local scratch=$1 tool _
   for tool in mutter pipewire wireplumber gst-launch-1.0; do
-    command -v "$tool" >/dev/null || { echo "$tool is not installed: see linux/scripts/fedora-deps.sh" >&2; return 2; }
+    command -v "$tool" >/dev/null || { echo "$tool is not installed: see clients/linux-py/scripts/fedora-deps.sh" >&2; return 2; }
   done
   # After start_private_bus: dbus-broker-launch needs your real runtime dir.
   export XDG_RUNTIME_DIR="$scratch/run" XDG_CONFIG_HOME="$scratch/config" XDG_STATE_HOME="$scratch/state"

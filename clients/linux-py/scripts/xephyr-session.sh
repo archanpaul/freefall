@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # A playground: a Xephyr window with the two GTK fixtures and the AT-SPI bus,
 # on a throwaway session bus (dbus-broker), and a shell pointed at it. Run the fake brain
-# (make -C linux fake-brain) in another terminal, then in this shell:
+# (make -C clients/linux-py fake-brain) in another terminal, then in this shell:
 #
-#   linux/.venv/bin/freefall-linux --brain ws://127.0.0.1:PORT/v1/session \
+#   clients/linux-py/.venv/bin/freefall-linux --brain ws://127.0.0.1:PORT/v1/session \
 #     --mode background --private freefall-fixture --text "show me a dry run"
 #
 # Exit the shell to close everything.
@@ -11,7 +11,7 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 LINUX=$(cd "$HERE/.." && pwd)
-ROOT=$(cd "$LINUX/.." && pwd)
+ROOT=$(cd "$LINUX/../.." && pwd)
 FIXTURE_PYTHON=${FIXTURE_PYTHON:-/usr/bin/python3}
 
 . "$HERE/xserver.sh"

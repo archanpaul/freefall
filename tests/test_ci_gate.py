@@ -92,7 +92,7 @@ def test_every_python_dependency_is_pinned_exactly(gate, tmp_path):
     lines = out.read_text().splitlines()
     assert lines and all("==" in line and ";" not in line for line in lines)
     # The Python Linux client's pins are audited too.
-    assert "linux/pyproject.toml" in gate.PYPROJECTS
+    assert "clients/linux-py/pyproject.toml" in gate.PYPROJECTS
     assert any(line.startswith("xcffib==") for line in lines)
     assert any(line.startswith("jeepney==") for line in lines)
 

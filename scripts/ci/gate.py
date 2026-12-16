@@ -29,7 +29,7 @@ PIN = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?==([A-Za-z0-9.+!-]+
 
 
 # Every project with Python dependencies: the brain and the Python Linux client.
-PYPROJECTS = ("pyproject.toml", "linux/pyproject.toml")
+PYPROJECTS = ("pyproject.toml", "clients/linux-py/pyproject.toml")
 
 
 def pins(out: Path | None) -> list[str]:

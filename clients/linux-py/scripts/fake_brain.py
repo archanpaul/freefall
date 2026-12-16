@@ -4,7 +4,7 @@ Listens on a free loopback port, prints `PORT <n>`, and serves until stdin
 closes. No model, no key, no network beyond 127.0.0.1; the task store is in
 memory and nothing is written outside --data-dir.
 
-    python linux/scripts/fake_brain.py --data-dir .scratch/fake-brain
+    python clients/linux-py/scripts/fake_brain.py --data-dir .scratch/fake-brain
 
 `--script TEXT` is the model's reply, in place of the built-in demo.
 """

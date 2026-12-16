@@ -20,7 +20,7 @@ help:
 	@echo "make test-all    brain, macOS, Windows and Linux clients, protocol (clients/MONOREPO.md)"
 	@echo "make check-windows  type-check the real Windows backends from any OS (rustup target add x86_64-pc-windows-msvc)"
 	@echo "make check-linux type-check the Linux client for x86_64 Linux from any OS (rustup target)"
-	@echo "make linux-py-test  the Python Linux client (linux/): unit, session and schema tests, offline"
+	@echo "make linux-py-test  the Python Linux client (clients/linux-py/): unit, session and schema tests, offline"
 	@echo "make linux-py-e2e   the Python Linux client's real X11 backends in Xephyr (Xvfb headless)"
 	@echo "make ci          the merge gate: lint, schema, tests with coverage, Rust, Swift, security (what CI runs)"
 	@echo "make fmt         format Python (ruff) and Rust (cargo fmt), and apply safe lint fixes"
@@ -146,16 +146,16 @@ check-linux:
 e2e-linux: venv
 	FREEFALL_PYTHON=$(abspath $(PY)) clients/linux/scripts/e2e.sh
 
-# The Python Linux client in linux/ (standalone; see linux/README.md).
+# The Python Linux client in clients/linux-py/ (standalone; see clients/linux-py/README.md).
 # linux-py-e2e: Xephyr on a desktop, Xvfb headless (FREEFALL_XSERVER=xvfb).
 linux-py-test:
-	$(MAKE) -C linux test
+	$(MAKE) -C clients/linux-py test
 
 linux-py-e2e:
-	$(MAKE) -C linux e2e
+	$(MAKE) -C clients/linux-py e2e
 
 linux-py-xephyr:
-	$(MAKE) -C linux xephyr
+	$(MAKE) -C clients/linux-py xephyr
 
 # Linux x86_64 only: builds .scratch/appimage/Freefall-x86_64.AppImage. Never publishes.
 appimage-linux:

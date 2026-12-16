@@ -3,7 +3,7 @@ capture from the root window, Private-mode capture from the target's own
 window pixmaps (Composite, gated by Damage), XTest input for drive mode and
 the XInput2 monitor.
 
-Exercised by `linux/scripts/e2e.sh` against Xephyr (or Xvfb), two GTK fixture
+Exercised by `clients/linux-py/scripts/e2e.sh` against Xephyr (or Xvfb), two GTK fixture
 windows and at-spi2-core. Nothing here runs in the offline unit tests."""
 
 from __future__ import annotations

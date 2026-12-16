@@ -1,7 +1,7 @@
 # Freefall Linux client (Python). Self-contained: run from anywhere with
-# `make -C linux <target>`. Fedora first; see README.md.
+# `make -C clients/linux-py <target>`. Fedora first; see README.md.
 
-ROOT := $(abspath ..)
+ROOT := $(abspath ../..)
 PY := .venv/bin/python
 # The brain, for the fake-brain and end-to-end runs (the repository's .venv).
 BRAIN_PY := $(ROOT)/.venv/bin/python
@@ -9,7 +9,7 @@ BRAIN_PY := $(ROOT)/.venv/bin/python
 .PHONY: help venv test spec e2e e2e-wayland install-desktop uninstall-desktop xephyr fake-brain brain-venv deps clean
 
 help:
-	@echo "make venv        linux/.venv on Python 3.12 with the client and its test tools"
+	@echo "make venv        clients/linux-py/.venv on Python 3.12 with the client and its test tools"
 	@echo "make test        every unit and session test (offline, fakes only)"
 	@echo "make spec        client payloads against protocol/freefall-protocol.v1.json"
 	@echo "make brain-venv  the brain in the repository's .venv (Python 3.12), for fake-brain"
@@ -56,7 +56,7 @@ xephyr: venv
 fake-brain: brain-venv
 	@mkdir -p $(ROOT)/.scratch/fake-brain
 	cd $(ROOT) && env -u OPENAI_API_KEY -u ANTHROPIC_API_KEY -u GEMINI_API_KEY -u OPENROUTER_API_KEY \
-		$(BRAIN_PY) linux/scripts/fake_brain.py --data-dir .scratch/fake-brain
+		$(BRAIN_PY) clients/linux-py/scripts/fake_brain.py --data-dir .scratch/fake-brain
 
 deps:
 	scripts/fedora-deps.sh

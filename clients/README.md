@@ -1,6 +1,7 @@
 # Freefall clients for Windows and Linux
 
-Rust workspace: `core` (shared, OS-neutral), `windows`, `linux`. The macOS
+Rust workspace: `core` (shared, OS-neutral), `windows`, `linux`. `linux-py/` is a
+separate, standalone Linux client in Python (not part of the Rust workspace). The macOS
 client is the Swift package in `app/` (moving to `clients/macos/`). Layout,
 technology choice and first tasks: `MONOREPO.md`.
 

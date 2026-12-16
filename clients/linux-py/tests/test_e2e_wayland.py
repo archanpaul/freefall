@@ -1,4 +1,4 @@
-"""The Wayland backends for real, run by `linux/scripts/e2e-wayland.sh` and
+"""The Wayland backends for real, run by `clients/linux-py/scripts/e2e-wayland.sh` and
 skipped otherwise: the portal calls against `fake_portal.py` on a private bus,
 then frames and elements of GTK windows on a headless GNOME compositor."""
 
@@ -30,11 +30,11 @@ from freefall_linux.wayland.calls import Portal
 from freefall_linux.wayland.portal import SOURCE_WINDOW, PortalError
 
 KIND = os.environ.get("FREEFALL_WAYLAND_E2E")
-pytestmark = pytest.mark.skipif(KIND is None, reason="run linux/scripts/e2e-wayland.sh")
+pytestmark = pytest.mark.skipif(KIND is None, reason="run clients/linux-py/scripts/e2e-wayland.sh")
 compositor = pytest.mark.skipif(KIND != "full", reason="needs the headless compositor")
 
-ROOT = Path(__file__).resolve().parents[2]
-FIXTURES = ROOT / "linux/fixtures"
+ROOT = Path(__file__).resolve().parents[3]
+FIXTURES = ROOT / "clients/linux-py/fixtures"
 SYSTEM_PYTHON = os.environ.get("FIXTURE_PYTHON", "/usr/bin/python3")  # has PyGObject
 
 
@@ -432,7 +432,7 @@ def test_full_screen(portal, app):
 def test_background_mode_without_the_app_id_shares_nothing(portal, app):
     fake = portal("--window", "--behave", "no-app")
     a = app(4)
-    with pytest.raises(RuntimeError, match="make -C linux install-desktop"):
+    with pytest.raises(RuntimeError, match="make -C clients/linux-py install-desktop"):
         real.build(P.BACKGROUND, a.name)
     assert not any(c.startswith("ScreenCast") for c in fake.end()), "refused before anything is shared"
     portal("--window", "--behave", "no-app")
@@ -446,7 +446,12 @@ def test_the_whole_client_against_the_brain(portal, app, tmp_path):
     portal("--window")
     a = app(4)
     brain = subprocess.Popen(
-        [os.environ["FREEFALL_PYTHON"], str(ROOT / "linux/scripts/fake_brain.py"), "--data-dir", str(tmp_path)],
+        [
+            os.environ["FREEFALL_PYTHON"],
+            str(ROOT / "clients/linux-py/scripts/fake_brain.py"),
+            "--data-dir",
+            str(tmp_path),
+        ],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
@@ -484,7 +489,7 @@ def test_text_with_line_breaks_waits_for_the_users_yes(portal, app, tmp_path, an
     a = app(4, "--form")
     script = f'click 200 160\ntype {json.dumps(TEN_LINES)}\ndone "typed it"\n'
     brain = subprocess.Popen(
-        [os.environ["FREEFALL_PYTHON"], str(ROOT / "linux/scripts/fake_brain.py"), "--script", script]
+        [os.environ["FREEFALL_PYTHON"], str(ROOT / "clients/linux-py/scripts/fake_brain.py"), "--script", script]
         + ["--data-dir", str(tmp_path)],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,

@@ -118,7 +118,7 @@ STOPPED_BY = {
     "stream": "the shared window or screen is gone",
     "portal": "the desktop portal went away",
 }
-INSTALL_HINT = "make -C linux install-desktop"
+INSTALL_HINT = "make -C clients/linux-py install-desktop"
 
 
 def _wayland(mode: str, private: str | None, say: Callable[[str], None]) -> Real:

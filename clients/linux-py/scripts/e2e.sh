@@ -14,7 +14,7 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 LINUX=$(cd "$HERE/.." && pwd)
-ROOT=$(cd "$LINUX/.." && pwd)
+ROOT=$(cd "$LINUX/../.." && pwd)
 PY=${PY:-$LINUX/.venv/bin/python}
 # The fixture needs PyGObject, which the distribution's Python has.
 FIXTURE_PYTHON=${FIXTURE_PYTHON:-/usr/bin/python3}

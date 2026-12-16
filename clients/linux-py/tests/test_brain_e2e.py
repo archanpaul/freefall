@@ -1,6 +1,6 @@
 """The client against the real brain with the scripted fake model (port of
 clients/core/tests/brain_e2e.rs). Runs when FREEFALL_PYTHON points at a Python
-with the brain installed (`make -C linux brain-venv`); no key, loopback only."""
+with the brain installed (`make -C clients/linux-py brain-venv`); no key, loopback only."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from freefall_linux.safety import CONFIRM_DENY, KEY_DOWN, UserEvent
 from freefall_linux.session import Client, ClientConfig
 from freefall_linux.transport import WsTransport
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 KEYS = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY")
 
 
@@ -28,12 +28,12 @@ KEYS = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API
 def brain_url():
     python = os.environ.get("FREEFALL_PYTHON")
     if not python:
-        pytest.skip("set FREEFALL_PYTHON to a Python with the brain installed (make -C linux brain-venv)")
+        pytest.skip("set FREEFALL_PYTHON to a Python with the brain installed (make -C clients/linux-py brain-venv)")
     data = ROOT / ".scratch" / "fake-brain"
     data.mkdir(parents=True, exist_ok=True)
     env = {k: v for k, v in os.environ.items() if k not in KEYS}
     child = subprocess.Popen(
-        [python, str(ROOT / "linux" / "scripts" / "fake_brain.py"), "--data-dir", str(data)],
+        [python, str(ROOT / "clients" / "linux-py" / "scripts" / "fake_brain.py"), "--data-dir", str(data)],
         cwd=ROOT,
         env=env,
         stdin=subprocess.PIPE,

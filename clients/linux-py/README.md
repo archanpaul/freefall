@@ -1,10 +1,10 @@
 # Freefall Linux client (Python)
 
 A standalone Python client of the Freefall brain for Linux, Fedora first. It
-speaks protocol v1 (`../protocol/freefall-protocol.v1.json`) to a brain on this
+speaks protocol v1 (`../../protocol/freefall-protocol.v1.json`) to a brain on this
 machine over a loopback WebSocket, and imports nothing from the brain package
-(`freefall`) or the Rust clients (`../clients/`). The Rust Linux client in
-`../clients/linux/` is separate and unchanged.
+(`freefall`) or the Rust clients (`../`). The Rust Linux client in
+`../linux/` is separate and unchanged.
 
 The rules follow the Rust client one for one, and its tests are ported here:
 
@@ -43,8 +43,8 @@ Fedora Workstation's default. The client asks for a screen (or, in Private
 mode, a window) through the desktop's own share dialog, on every run.
 
 ```bash
-make -C linux install-desktop   # once, for background mode; uninstall-desktop removes it
-linux/.venv/bin/freefall-linux --private gnome-text-editor --text "..."
+make -C clients/linux-py install-desktop   # once, for background mode; uninstall-desktop removes it
+clients/linux-py/.venv/bin/freefall-linux --private gnome-text-editor --text "..."
 ```
 
 - **Pick the right window.** Wayland does not say which app a window belongs
@@ -75,7 +75,7 @@ change to `wayland/calls.py`:
 
 ```bash
 sudo dnf install xorg-x11-server-Xephyr xorg-x11-server-Xvfb
-make -C linux deps     # checks everything, prints the dnf line for what is missing
+make -C clients/linux-py deps     # checks everything, prints the dnf line for what is missing
 ```
 
 The end-to-end test runs on a throwaway session bus, so its accessibility bus
@@ -98,20 +98,20 @@ The client and the brain both use Python 3.12 (`uv`). Fedora's default
 ## Run and test
 
 ```bash
-make -C linux venv          # linux/.venv
-make -C linux test          # unit and session tests, offline, fakes only
-make -C linux spec          # payloads against the protocol schema
-make -C linux brain-venv    # the brain in ../.venv, for the next two
-make -C linux fake-brain    # the real brain with a scripted model, no key; prints PORT n
-make -C linux e2e           # the real backends in Xephyr (headless: FREEFALL_XSERVER=xvfb)
-make -C linux e2e-wayland   # the Wayland backends on a headless compositor
-make -C linux xephyr        # a Xephyr playground with the fixtures and a shell on it
+make -C clients/linux-py venv          # clients/linux-py/.venv
+make -C clients/linux-py test          # unit and session tests, offline, fakes only
+make -C clients/linux-py spec          # payloads against the protocol schema
+make -C clients/linux-py brain-venv    # the brain in ../../.venv, for the next two
+make -C clients/linux-py fake-brain    # the real brain with a scripted model, no key; prints PORT n
+make -C clients/linux-py e2e           # the real backends in Xephyr (headless: FREEFALL_XSERVER=xvfb)
+make -C clients/linux-py e2e-wayland   # the Wayland backends on a headless compositor
+make -C clients/linux-py xephyr        # a Xephyr playground with the fixtures and a shell on it
 ```
 
 With the fake brain running, in another terminal:
 
 ```bash
-linux/.venv/bin/freefall-linux --fake --brain ws://127.0.0.1:PORT/v1/session --text "show me a dry run"
+clients/linux-py/.venv/bin/freefall-linux --fake --brain ws://127.0.0.1:PORT/v1/session --text "show me a dry run"
 ```
 
 `--fake` uses the fake backends: nothing on this machine is captured or

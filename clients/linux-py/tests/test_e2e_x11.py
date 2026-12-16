@@ -2,7 +2,7 @@
 Xvfb), at-spi2-core and two GTK fixture windows: the target, and another app
 stacked over it. Port of clients/linux/tests/xvfb_e2e.rs.
 
-Run by `linux/scripts/e2e.sh`, which starts all of that on a throwaway
+Run by `clients/linux-py/scripts/e2e.sh`, which starts all of that on a throwaway
 display and session bus; skipped otherwise. Nothing on your real screen is
 captured, and XTest only types into the nested server."""
 
@@ -28,7 +28,8 @@ from freefall_linux.x11 import monitor as M
 from freefall_linux.x11.proc import ProcProbe
 
 pytestmark = pytest.mark.skipif(
-    os.environ.get("FREEFALL_LINUX_E2E") != "1", reason="run linux/scripts/e2e.sh (sets FREEFALL_LINUX_E2E=1)"
+    os.environ.get("FREEFALL_LINUX_E2E") != "1",
+    reason="run clients/linux-py/scripts/e2e.sh (sets FREEFALL_LINUX_E2E=1)",
 )
 
 if os.environ.get("FREEFALL_LINUX_E2E") == "1":
@@ -38,7 +39,7 @@ if os.environ.get("FREEFALL_LINUX_E2E") == "1":
     from freefall_linux.atspi.bus import DbusSource
     from freefall_linux.x11.server import X11, X11Capture, XTestInput, start_monitor
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 
 
 def status(var: str) -> dict:
@@ -78,7 +79,7 @@ class RawApp:
     """One `fixtures/x11_fixture.py` process."""
 
     def __init__(self, kind: str) -> None:
-        script = str(ROOT / "linux/fixtures/x11_fixture.py")
+        script = str(ROOT / "clients/linux-py/fixtures/x11_fixture.py")
         self.p = subprocess.Popen(
             [sys.executable, script, kind], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
         )
@@ -260,7 +261,7 @@ def test_7_the_whole_client_against_the_brain(apps):
     keys = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY")
     env = {k: v for k, v in os.environ.items() if k not in keys}
     brain = subprocess.Popen(
-        [os.environ["FREEFALL_PYTHON"], str(ROOT / "linux/scripts/fake_brain.py"), "--data-dir", str(data)],
+        [os.environ["FREEFALL_PYTHON"], str(ROOT / "clients/linux-py/scripts/fake_brain.py"), "--data-dir", str(data)],
         cwd=ROOT,
         env=env,
         stdin=subprocess.PIPE,
