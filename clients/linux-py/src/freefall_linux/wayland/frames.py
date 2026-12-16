@@ -59,6 +59,18 @@ def read_png(read: Callable[[int], bytes]) -> bytes | None:
             return b"".join(parts)
 
 
+def dies_with_us(argv: list[str]) -> list[str]:
+    """`argv` run so the kernel kills it when this process dies, however it
+    dies (kill -9, a crash): a left-over reader would hold the screen-capture
+    stream open. `setpriv` is util-linux, on every Fedora.
+
+    The signal is tied to the thread that starts the child, so start it from
+    the main thread (`real.build` does). A client that dies in the few
+    milliseconds before setpriv arms it still leaves the reader behind."""
+    setpriv = shutil.which("setpriv")
+    return [setpriv, "--pdeathsig", "KILL", "--", *argv] if setpriv else argv
+
+
 def command(fd: int | None, node: int) -> list[str]:
     gst = shutil.which("gst-launch-1.0")
     if gst is None:
@@ -87,7 +99,7 @@ class PipeWireFrames:
         self._err = tempfile.TemporaryFile()
         try:
             self._p = subprocess.Popen(
-                argv,
+                dies_with_us(argv),
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=self._err,

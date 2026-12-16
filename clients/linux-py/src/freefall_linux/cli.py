@@ -7,6 +7,7 @@ and AT-SPI.
 
 from __future__ import annotations
 
+import signal
 import sys
 
 from . import real, runner
@@ -14,8 +15,20 @@ from .ask import TerminalAsk
 from .transport import TransportError
 
 
+def exit_on_signals() -> None:
+    """End through the normal cleanup on `kill` and on a closed terminal, as
+    on Ctrl+C: the portal session closes and the frame reader stops."""
+
+    def leave(sig, _frame) -> None:
+        raise SystemExit(128 + sig)
+
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, leave)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    exit_on_signals()
     try:
         a = runner.parse_args(argv)
     except runner.UsageError as e:

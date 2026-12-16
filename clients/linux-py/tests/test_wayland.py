@@ -4,6 +4,9 @@ frame reader and capture, on made-up input (nothing is captured)."""
 from __future__ import annotations
 
 import io
+import os
+import signal
+import subprocess
 import sys
 import threading
 import time
@@ -271,3 +274,54 @@ def test_element_positions_follow_the_window_in_the_stream():
     buttons = [e for e in elements if e["role"] == "button"]
     assert [(b["x"], b["y"], b["w"], b["h"]) for b in buttons] == [(0, 0, 0, 0)] * 2
     assert W.find(listed, buttons[0]) is None
+
+
+def _gone(pid: int, within: float) -> bool:
+    """The process ended (or is a zombie waiting for its new parent)."""
+    end = time.monotonic() + within
+    while time.monotonic() < end:
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                if f.read().rsplit(")", 1)[1].split()[0] == "Z":
+                    return True
+        except FileNotFoundError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+# A client that starts a frame reader, prints the reader's pid, then waits.
+_CLIENT = """
+import signal, sys, time
+from freefall_linux.cli import exit_on_signals
+from freefall_linux.wayland.frames import PipeWireFrames
+exit_on_signals()
+f = PipeWireFrames([sys.executable, "-c", "import time; time.sleep(60)"])
+try:
+    print(f._p.pid, flush=True)
+    time.sleep(60)
+finally:
+    f.close()
+"""
+
+
+@pytest.mark.parametrize("sig", [signal.SIGKILL, signal.SIGTERM, signal.SIGHUP])
+def test_the_frame_reader_never_outlives_the_client(sig):
+    """However the client ends, its screen-capture child ends with it: a
+    left-over reader would hold the PipeWire stream open."""
+    client = subprocess.Popen([sys.executable, "-c", _CLIENT], stdout=subprocess.PIPE, text=True)
+    reader = int(client.stdout.readline())
+    # setpriv arms the signal, then becomes the reader: wait for that.
+    end = time.monotonic() + 5
+    while "setpriv" in open(f"/proc/{reader}/cmdline").read() and time.monotonic() < end:
+        time.sleep(0.01)
+    try:
+        client.send_signal(sig)
+        client.wait(5)
+        assert _gone(reader, 3), f"the frame reader outlived a client ended by {sig.name}"
+        if sig != signal.SIGKILL:
+            assert client.returncode == 128 + sig, "SIGTERM and SIGHUP end the client through its cleanup"
+    finally:
+        client.kill()
+        if not _gone(reader, 0.1):
+            os.kill(reader, signal.SIGKILL)
