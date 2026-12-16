@@ -37,6 +37,10 @@ def main():
     css.load_from_data(f"window, box {{ background-color: {a.color}; }}".encode())
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
+    # No close button on Wayland: its icon is loaded in a sandbox that does not
+    # start inside a CI container, and GTK aborts without it.
+    Gtk.Settings.get_default().set_property("gtk-decoration-layout", "")
+
     state = {"pid": os.getpid(), "pressed": 0, "name": "", "focus": ""}
 
     def save():

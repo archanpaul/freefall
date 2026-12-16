@@ -17,7 +17,7 @@ The rules follow the Rust client one for one, and its tests are ported here:
   under them are never read.
 - Background mode acts only on the target's elements, never the pointer. Drive
   mode is refused: this headless client has no consent flow.
-- Esc twice stops everything. With no UI, every confirmation is denied.
+- On X11, Esc twice stops everything; on Wayland, a stop shortcut does (see below). With no UI, every confirmation is denied.
 
 ## Status
 
@@ -28,10 +28,43 @@ The rules follow the Rust client one for one, and its tests are ported here:
 | X11 backends: windows, capture, XTest, XInput2 (Esc twice) | done, tested (`make e2e`) |
 | AT-SPI backends over D-Bus | done, tested (`make e2e`) |
 | Xephyr / Xvfb end-to-end test | done (`make e2e`, `FREEFALL_XSERVER=xvfb make e2e`) |
-| Wayland: ScreenCast, RemoteDesktop, GlobalShortcuts portals | later |
+| Wayland: frames, elements and the whole client on a headless GNOME compositor | done, tested (`make e2e-wayland`) |
+| Wayland: GNOME's own dialogs | by hand, see the checklist below |
+| Wayland: drive mode (RemoteDesktop portal) | later; the client refuses drive mode on X11 too |
 
-On a Wayland session (Fedora Workstation's default) the real backends are
-refused with a pointer to a nested X server.
+## Wayland
+
+Fedora Workstation's default. The client asks for a screen (or, in Private
+mode, a window) through the desktop's own share dialog, on every run.
+
+```bash
+make -C linux install-desktop   # once, for background mode; uninstall-desktop removes it
+linux/.venv/bin/freefall-linux --private gnome-text-editor --text "..."
+```
+
+- **Pick the right window.** Wayland does not say which app a window belongs
+  to, so in Private mode the brain sees whichever window you pick. Elements
+  still come only from the app you named. If the picked window matches none of
+  its windows, they are listed without positions.
+- **Stopping.** Apps can not see keys typed elsewhere, so there is no Esc
+  twice, and your own typing or clicking does not pause the agent. Use the stop
+  shortcut the client prints at the start, or "stop sharing" in the top bar.
+- **Background mode needs the stop shortcut**, and GNOME only gives one to an
+  app with a `.desktop` file. `install-desktop` writes that one file to
+  `~/.local/share/applications`. Dry runs work without it.
+- Frames come through `gst-launch-1.0` and its PipeWire plugin. When the window
+  closes or the share ends, the run stops and no old frame is sent again.
+
+Checked on GNOME 51 with GTK 3 and GTK 4 windows, at display scales 1, 1.25
+and 2. Not checked: Qt apps, other desktops.
+
+The automated test replaces the dialogs with a fake portal. By hand, after a
+change to `wayland/calls.py`:
+
+1. A dry run full screen, then one with `--private`, through the real dialogs.
+2. Cancel the share dialog: the client says so and ends.
+3. `install-desktop`, then `--mode background`: GNOME asks about the shortcut.
+4. During a run, press the shortcut; in another, stop sharing. Both end it.
 
 ## Fedora setup
 
@@ -66,6 +99,7 @@ make -C linux spec          # payloads against the protocol schema
 make -C linux brain-venv    # the brain in ../.venv, for the next two
 make -C linux fake-brain    # the real brain with a scripted model, no key; prints PORT n
 make -C linux e2e           # the real backends in Xephyr (headless: FREEFALL_XSERVER=xvfb)
+make -C linux e2e-wayland   # the Wayland backends on a headless compositor
 make -C linux xephyr        # a Xephyr playground with the fixtures and a shell on it
 ```
 
@@ -91,11 +125,15 @@ src/freefall_linux/
   real.py                             the real backends for a run
   x11/                                X11: proc, target, windows, keysyms, input, monitor,
                                       pixels (pure rules) and server (xcffib)
+  wayland/                            Wayland: portal (pure rules), calls (D-Bus), frames, capture
   atspi/                              AT-SPI: walk, ax (pure) and bus (jeepney)
 tests/                                ports of the Rust tests, plus schema validation
 scripts/fake_brain.py                 the real brain with the scripted fake model
 scripts/fedora-deps.sh                Fedora package check
 scripts/e2e.sh xephyr-session.sh      the end-to-end test and the playground
 scripts/xserver.sh                    Xephyr or Xvfb, the throwaway bus, AT-SPI
-fixtures/gtk_fixture.py               the GTK app the end-to-end test drives
+scripts/e2e-wayland.sh wayland-session.sh  the Wayland test and its headless compositor
+scripts/desktop-entry.sh              install-desktop and uninstall-desktop
+tests/fake_portal.py                  the desktop portal without its dialogs
+fixtures/gtk_fixture.py gtk4_fixture.py    the GTK apps the end-to-end tests drive
 ```

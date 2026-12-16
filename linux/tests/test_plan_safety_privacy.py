@@ -330,9 +330,8 @@ def test_display_server_detection_prefers_wayland():
     assert display.plan(display.NONE) is None
 
 
-def test_wayland_is_refused_with_a_pointer_to_xephyr():
-    with pytest.raises(RuntimeError, match="xephyr"):
-        display.require_x11(env(XDG_SESSION_TYPE="wayland", DISPLAY=":0"))
+def test_a_run_needs_a_graphical_session():
+    assert display.require(env(XDG_SESSION_TYPE="wayland", DISPLAY=":0")) == display.WAYLAND
+    assert display.require(env(XDG_SESSION_TYPE="x11", DISPLAY=":5")) == display.X11
     with pytest.raises(RuntimeError, match="no graphical session"):
-        display.require_x11(env())
-    display.require_x11(env(XDG_SESSION_TYPE="x11", DISPLAY=":5"))
+        display.require(env())

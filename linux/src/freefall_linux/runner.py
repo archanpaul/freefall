@@ -106,15 +106,14 @@ class RunHooks:
 
     target: TargetBinding = FAKE_TARGET
     user_events: UserMonitor = field(default=_no_user_input)
+    # What stopped the run, for its "stopped:" line.
+    stopped_by: Callable[[], str] = lambda: "Esc pressed twice"
 
 
-def disclosure(a: Args) -> str:
+def disclosure(a: Args, how_to_stop: str = "Press Esc twice to stop everything.") -> str:
     """Shown before the first frame: what is shared, with whom, and how to stop."""
     what = f"only the windows of {a.private} (Private mode)" if a.private else "your full screen (display 1)"
-    return (
-        f"Freefall is sharing {what} with the brain at {a.brain} until this run ends. "
-        "Press Esc twice to stop everything."
-    )
+    return f"Freefall is sharing {what} with the brain at {a.brain} until this run ends. {how_to_stop}"
 
 
 def run(a: Args, backends: Backends, hooks: RunHooks | None = None, client_name: str = CLIENT_NAME) -> list[str]:
@@ -169,7 +168,7 @@ def run_with_output(
         for s in c.said:
             output(f"say: {s}")
         if c.stopped():
-            output("stopped: Esc pressed twice")
+            output(f"stopped: {hooks.stopped_by()}")
         if released:
             output(f"released: {', '.join(released)}")
         if error is not None:

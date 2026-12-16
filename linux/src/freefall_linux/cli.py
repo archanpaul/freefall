@@ -1,8 +1,8 @@
 """`freefall-linux`: the client's entry point.
 
 `--fake` runs the fake backends anywhere (nothing is captured or touched).
-Without it, the real X11 and AT-SPI backends run; on Wayland the client
-refuses with a pointer to a nested X server.
+Without it, the real backends run: X11, or the desktop portals on Wayland,
+and AT-SPI.
 """
 
 from __future__ import annotations
@@ -25,9 +25,9 @@ def main(argv: list[str] | None = None) -> int:
         if a.fake:
             backends, hooks = runner.fake_backends(a), runner.RunHooks()
         else:
-            r = real.build(a.mode, a.private)
+            r = real.build(a.mode, a.private, lambda line: print(line, file=sys.stderr, flush=True))
             backends, hooks = r.backends, r.hooks(a.mode)
-            print(runner.disclosure(a), file=sys.stderr)
+            print(runner.disclosure(a, r.how_to_stop), file=sys.stderr)
     except RuntimeError as e:
         if r is not None:
             r.close()

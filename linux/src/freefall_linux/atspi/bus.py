@@ -18,6 +18,9 @@ EDITABLE = "org.a11y.atspi.EditableText"
 ACTION = "org.a11y.atspi.Action"
 APPLICATION = "org.a11y.atspi.Application"
 COORD_SCREEN = 0  # ATSPI_COORD_TYPE_SCREEN
+# ATSPI_COORD_TYPE_WINDOW: on Wayland an app does not know where its windows
+# are, and GTK 4 reports every element at 0,0 in screen coordinates.
+COORD_WINDOW = 1
 CALL_TIMEOUT = 1.5  # a busy application must not stall the client
 
 
@@ -60,11 +63,12 @@ class DbusSource:
     for Private mode: full-screen sessions never connect, so they never switch
     it on."""
 
-    def __init__(self, conn: DBusConnection) -> None:
+    def __init__(self, conn: DBusConnection, coords: int = COORD_SCREEN) -> None:
         self.conn = conn
+        self.coords = coords
 
     @classmethod
-    def connect(cls) -> DbusSource:
+    def connect(cls, coords: int = COORD_SCREEN) -> DbusSource:
         try:
             session = open_dbus_connection("SESSION")
         except Exception as e:  # noqa: BLE001
@@ -83,7 +87,7 @@ class DbusSource:
         finally:
             session.close()
         try:
-            return cls(open_dbus_connection(address))
+            return cls(open_dbus_connection(address), coords)
         except Exception as e:  # noqa: BLE001
             raise AtspiError(f"at-spi: cannot open the accessibility bus: {e}") from None
 
@@ -140,7 +144,7 @@ class DbusSource:
         extents = None
         if COMPONENT in interfaces:
             try:
-                extents = tuple(self.call(b, p, COMPONENT, "GetExtents", "u", (COORD_SCREEN,))[0])
+                extents = tuple(self.call(b, p, COMPONENT, "GetExtents", "u", (self.coords,))[0])
             except AtspiTimeout:
                 raise
             except AtspiError:

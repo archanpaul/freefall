@@ -6,7 +6,7 @@ PY := .venv/bin/python
 # The brain, for the fake-brain and end-to-end runs (the repository's .venv).
 BRAIN_PY := $(ROOT)/.venv/bin/python
 
-.PHONY: help venv test spec e2e xephyr fake-brain brain-venv deps clean
+.PHONY: help venv test spec e2e e2e-wayland install-desktop uninstall-desktop xephyr fake-brain brain-venv deps clean
 
 help:
 	@echo "make venv        linux/.venv on Python 3.12 with the client and its test tools"
@@ -15,6 +15,9 @@ help:
 	@echo "make brain-venv  the brain in the repository's .venv (Python 3.12), for fake-brain"
 	@echo "make fake-brain  the real brain with the scripted fake model (no key); prints PORT n"
 	@echo "make e2e         real X11 + AT-SPI backends in Xephyr (Xvfb headless) with GTK fixtures and the brain"
+	@echo "make e2e-wayland the Wayland backends on a headless GNOME compositor (nothing on your screen)"
+	@echo "make install-desktop    one .desktop file in ~/.local/share/applications: the Wayland stop shortcut needs it"
+	@echo "make uninstall-desktop  remove that file"
 	@echo "make xephyr      a Xephyr playground with the fixtures and a shell pointed at it"
 	@echo "make deps        check the Fedora packages the X11 tests need"
 
@@ -37,6 +40,15 @@ brain-venv:
 # FREEFALL_XSERVER=xvfb runs it headless, as CI does.
 e2e: venv brain-venv
 	FREEFALL_PYTHON=$(BRAIN_PY) scripts/e2e.sh
+
+e2e-wayland: venv brain-venv
+	FREEFALL_PYTHON=$(BRAIN_PY) scripts/e2e-wayland.sh
+
+install-desktop: venv
+	scripts/desktop-entry.sh install
+
+uninstall-desktop:
+	scripts/desktop-entry.sh uninstall
 
 xephyr: venv
 	scripts/xephyr-session.sh

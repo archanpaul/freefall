@@ -1,6 +1,10 @@
-"""The real Linux backends for a run (port of the X11 half of lib.rs):
-X11 capture (Composite for Private mode), AT-SPI for the bound target's
-elements, XTest for drive mode and the XInput2 Esc-twice monitor."""
+"""The real Linux backends for a run (port of lib.rs), by display server:
+
+- X11: root window capture (Composite for Private mode), XTest for drive mode
+  and the XInput2 Esc-twice monitor.
+- Wayland: the ScreenCast portal and the GlobalShortcuts stop shortcut.
+
+Both read the bound target's elements over AT-SPI."""
 
 from __future__ import annotations
 
@@ -9,7 +13,7 @@ from dataclasses import dataclass, field
 
 from . import protocol as P
 from .backend import Backends
-from .display import require_x11
+from .display import WAYLAND, require
 from .privacy import TargetBinding
 from .runner import FAKE_TARGET, RunHooks
 from .x11 import input as I
@@ -24,10 +28,12 @@ class Real:
     target: TargetBinding | None
     monitor: M.ChannelMonitor | None
     closers: list[Callable[[], None]] = field(default_factory=list)
+    how_to_stop: str = "Press Esc twice to stop everything."
+    stopped_by: Callable[[], str] = lambda: "Esc pressed twice"
 
     def hooks(self, mode: str) -> RunHooks:
         """The run's hooks; acting modes refuse to start without a stop monitor."""
-        return RunHooks(self.target or FAKE_TARGET, M.require_monitor(mode, self.monitor))
+        return RunHooks(self.target or FAKE_TARGET, M.require_monitor(mode, self.monitor), self.stopped_by)
 
     def close(self) -> None:
         for c in reversed(self.closers):
@@ -46,9 +52,15 @@ def atspi_candidates(src, probe: proc.ProcProbe) -> list[T.Candidate]:
     return out
 
 
-def build(mode: str, private: str | None) -> Real:
-    """Build the backends. Raises RuntimeError with a plain reason."""
-    require_x11()
+def build(mode: str, private: str | None, say: Callable[[str], None] = lambda _line: None) -> Real:
+    """Build the backends. Raises RuntimeError with a plain reason. `say`
+    tells the user what a coming dialog is for."""
+    if require() == WAYLAND:
+        return _wayland(mode, private, say)
+    return _x11(mode, private)
+
+
+def _x11(mode: str, private: str | None) -> Real:
     # Imported here: xcffib needs libxcb, and --fake runs anywhere.
     from .atspi.ax import AtspiAx, NoAccessibility
     from .atspi.bus import AtspiError, DbusSource
@@ -95,4 +107,99 @@ def build(mode: str, private: str | None) -> Real:
     except BaseException:
         for c in reversed(closers):
             c()
+        raise
+
+
+# What ended a Wayland run, by the reason the portal side reports.
+STOPPED_BY = {
+    "shortcut": "the stop shortcut",
+    "sharing": "screen sharing ended",
+    "stream": "the shared window or screen is gone",
+    "portal": "the desktop portal went away",
+}
+INSTALL_HINT = "make -C linux install-desktop"
+
+
+def _wayland(mode: str, private: str | None, say: Callable[[str], None]) -> Real:
+    from .atspi.ax import AtspiAx, NoAccessibility
+    from .atspi.bus import COORD_WINDOW, AtspiError, DbusSource
+    from .wayland.calls import Portal
+    from .wayland.capture import PortalCapture
+    from .wayland.frames import PipeWireFrames
+    from .wayland.portal import PortalError
+
+    if mode == P.DRIVE:
+        raise RuntimeError("drive mode is not available on Wayland yet")
+    probe = proc.ProcProbe()
+    closers: list[Callable[[], None]] = []
+    monitor = M.ChannelMonitor()
+    reasons: list[str] = []
+
+    def stop(reason: str) -> None:
+        reasons.append(reason)
+        monitor.send(M.STOP)
+
+    try:
+        atspi = target = None
+        if private is not None:
+            try:
+                atspi = DbusSource.connect(COORD_WINDOW)
+            except AtspiError as e:
+                raise RuntimeError(f"Private mode needs the AT-SPI bus (at-spi2-core): {e}") from None
+            closers.append(atspi.close)
+            target = T.resolve(private, T.merge(atspi_candidates(atspi, probe)))
+        portal = Portal.connect()
+        closers.append(portal.close)
+        # The way to stop comes first: nothing is shared before it exists, and
+        # an acting mode without one ends here.
+        keys = None
+        try:
+            portal.register()
+        except PortalError as e:
+            if not P.posts_nothing(mode):
+                raise RuntimeError(
+                    f"{mode} mode needs a stop shortcut, and the desktop does not know this app yet: "
+                    f"run `{INSTALL_HINT}` once, then try again ({e})"
+                ) from None
+        else:
+            say("Your desktop may ask you to allow a shortcut that stops Freefall.")
+            try:
+                keys = portal.bind_stop()
+            except PortalError as e:
+                if not P.posts_nothing(mode):
+                    raise RuntimeError(f"{mode} mode needs a stop shortcut: {e}") from None
+        if private is not None:
+            say(
+                f"Your desktop now asks what to share: pick the window of {private}. "
+                "Wayland does not say which app a window belongs to, so whichever window you pick is what the brain sees."
+            )
+        else:
+            say("Your desktop now asks what to share: pick a screen. Everything on it is sent to the brain.")
+        stream, fd = portal.start_cast(target is not None)
+        frames = PipeWireFrames.start(fd, stream.node, lambda: stop("stream"))
+        closers.append(frames.close)
+        capture = PortalCapture(stream, frames, target)
+        portal.watch(stop)
+        capture.refresh()
+        if capture.size is None:
+            raise RuntimeError(f"no frames from the compositor: {frames.error() or 'the stream is silent'}")
+        ax = AtspiAx(atspi, probe, capture.place) if atspi is not None else NoAccessibility()
+        how = (
+            f"Press {keys} to stop everything, or stop sharing from the top bar."
+            if keys
+            else ("Stop it by ending the screen share from the top bar, or with Ctrl+C here.")
+        )
+        return Real(
+            Backends(capture, ax, I.ElementsOnly(), probe),
+            target,
+            monitor,
+            closers,
+            how,
+            lambda: STOPPED_BY[reasons[0]] if reasons else "the stop shortcut",
+        )
+    except BaseException as e:
+        for c in reversed(closers):
+            c()
+        if isinstance(e, (PortalError, AtspiError, T.TargetError)):
+            raise RuntimeError(str(e)) from None
         raise

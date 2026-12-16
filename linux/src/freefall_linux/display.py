@@ -2,8 +2,7 @@
 (port of clients/linux/src/display.rs).
 
 Wayland wins when both are set: XWayland sessions export DISPLAY too, but X11
-capture there sees only X clients. This Python client has the X11 backends
-only so far; on Wayland it refuses with a pointer to a nested X server.
+capture there sees only X clients.
 """
 
 from __future__ import annotations
@@ -45,17 +44,9 @@ def plan(server: str) -> BackendPlan | None:
     return None
 
 
-WAYLAND_NOT_YET = (
-    "this is a Wayland session, and the Python Linux client has X11 backends only so far "
-    "(the ScreenCast, RemoteDesktop and GlobalShortcuts portals come next). "
-    "Try it in a nested X server: make -C linux xephyr"
-)
-
-
-def require_x11(env: Callable[[str], str | None] = os.environ.get) -> None:
-    """Raise with a plain reason unless the session is X11."""
+def require(env: Callable[[str], str | None] = os.environ.get) -> str:
+    """The display server, or an error with a plain reason."""
     server = detect(env)
-    if server == WAYLAND:
-        raise RuntimeError(WAYLAND_NOT_YET)
     if server == NONE:
-        raise RuntimeError("no graphical session: set DISPLAY (X11)")
+        raise RuntimeError("no graphical session: neither DISPLAY nor WAYLAND_DISPLAY is set")
+    return server

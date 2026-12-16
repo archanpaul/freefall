@@ -98,7 +98,9 @@ class NodeInfo:
     description: str = ""
     states: list[int] = field(default_factory=list)
     interfaces: list[str] = field(default_factory=list)
-    extents: tuple[int, int, int, int] | None = None  # Component.GetExtents, screen coordinates
+    extents: tuple[int, int, int, int] | None = (
+        None  # Component.GetExtents: screen coordinates, or the window's (Wayland)
+    )
 
     def secure(self) -> bool:
         return self.role == ROLE_PASSWORD_TEXT or role(self.role_name)[1]
@@ -167,6 +169,12 @@ def to_frame(e: tuple[int, int, int, int], region: Rect, frame: tuple[int, int])
     )
 
 
+# Wayland: for the target's accessibility windows (their extents, or None),
+# where each sits in the captured stream. A result maps extents to stream
+# pixels with `apply`; None means unknown.
+Place = Callable[[list[tuple[int, int, int, int] | None]], list]
+
+
 def _alive(probe: ProcessProbe, target: TargetBinding) -> bool:
     return probe.start_time(target.pid) == target.start_time
 
@@ -178,7 +186,9 @@ def target_apps(src: Source, target: TargetBinding, probe: ProcessProbe) -> list
 
 
 class _Walk:
-    def __init__(self, src: Source, target: TargetBinding, probe: ProcessProbe, buses, region, frame, clock) -> None:
+    def __init__(
+        self, src: Source, target: TargetBinding, probe: ProcessProbe, buses, region, frame, clock, place=None
+    ) -> None:
         self.src, self.target, self.probe = src, target, probe
         self.buses: dict[str, bool] = buses  # every bus name met so far, and whether it is the target's
         self.region, self.frame = region, frame
@@ -187,6 +197,35 @@ class _Walk:
         self.clock = clock
         self.deadline = clock() + MAX_SECONDS
         self.hung = False
+        self.place: Place | None = place
+        self.placed: dict[ObjRef, object] = {}  # each window's placement, when `place` is set
+        self.placement: object | None = None  # of the window being walked
+
+    def locate(self, apps: list[ObjRef]) -> None:
+        """Wayland: find where each window of the target sits in the stream,
+        before anything in it is read."""
+        windows, extents = [], []
+        for app in apps:
+            try:
+                for w in self.src.children(app):
+                    if not self.owned_by_target(w.bus):
+                        continue
+                    info = self.src.info(w)
+                    if has_state(info.states, SHOWING):
+                        windows.append(w)
+                        extents.append(info.extents)
+            except SourceTimeout:
+                self.hung = True
+                return
+            except Exception:  # noqa: BLE001 - a window closed meanwhile
+                continue
+        self.placed = dict(zip(windows, self.place(extents), strict=True))
+
+    def rect(self, extents) -> tuple[int, int, int, int]:
+        """Extents in frame pixels. All zero when the position is unknown."""
+        if extents and self.place is not None:
+            extents = self.placement.apply(extents) if self.placement is not None else None
+        return to_frame(extents, self.region, self.frame) if extents else (0, 0, 0, 0)
 
     def owned_by_target(self, bus: str) -> bool:
         """A child can live on another connection (an embedded plug): it is
@@ -199,6 +238,8 @@ class _Walk:
         if depth > MAX_DEPTH or self.nodes >= MAX_NODES or self.hung or self.clock() >= self.deadline:
             return None
         self.nodes += 1
+        if depth == 1:
+            self.placement = self.placed.get(obj)
         try:
             info = self.src.info(obj)
         except SourceTimeout:
@@ -211,7 +252,7 @@ class _Walk:
         if depth > 0 and not has_state(info.states, SHOWING):
             return None
         secure = info.secure()
-        rect = to_frame(info.extents, self.region, self.frame) if info.extents else (0, 0, 0, 0)
+        rect = self.rect(info.extents)
         norm, _ = role("password text" if secure else info.role_name)
         enabled = has_state(info.states, ENABLED) or has_state(info.states, SENSITIVE)
         # Password text: no Text call, no children, never listed.
@@ -257,25 +298,31 @@ def read_tree(
     region: Rect,
     frame: tuple[int, int],
     clock: Callable[[], float] = time.monotonic,
+    place: Place | None = None,
 ) -> tuple[list[AxNode], list[Listed]]:
     """Walk the target's applications into nodes (rects in frame pixels), and
     the objects behind every listable node."""
     apps = target_apps(src, target, probe)
-    w = _Walk(src, target, probe, {a.bus: True for a in apps}, region, frame, clock)
+    w = _Walk(src, target, probe, {a.bus: True for a in apps}, region, frame, clock, place)
+    if place is not None:
+        w.locate(apps)
     roots = [n for n in (w.node(a, 0) for a in apps) if n is not None]
     return roots, w.listed
 
 
 def find(listed: list[Listed], element: dict) -> Listed | None:
     """The listed object an element of the table refers to (same role, title,
-    label and rect as the last walk saw)."""
+    label and rect as the last walk saw). Without a position, two elements of
+    the same name can not be told apart, and neither is returned."""
     rect = (element.get("x"), element.get("y"), element.get("w"), element.get("h"))
-    for item in listed:
-        if (
-            item.role == element.get("role")
-            and item.title == element.get("title")
-            and item.label == element.get("label")
-            and item.rect == rect
-        ):
-            return item
-    return None
+    same = [
+        item
+        for item in listed
+        if item.role == element.get("role")
+        and item.title == element.get("title")
+        and item.label == element.get("label")
+        and item.rect == rect
+    ]
+    if not same or (len(same) > 1 and rect == (0, 0, 0, 0)):
+        return None
+    return same[0]

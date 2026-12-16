@@ -51,12 +51,12 @@ def test_dry_run_is_the_default_and_drive_is_refused():
     assert parse_args(["--mode", "background", "--private", "FixtureApp"]).private == "FixtureApp"
 
 
-def test_cli_refuses_wayland_and_bad_arguments(monkeypatch, capsys):
+def test_cli_refuses_bad_arguments_and_no_display(monkeypatch, capsys):
     assert cli.main(["--mode", "drive"]) == 2
-    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
-    monkeypatch.setenv("DISPLAY", ":0")
+    for name in ("XDG_SESSION_TYPE", "WAYLAND_DISPLAY", "DISPLAY"):
+        monkeypatch.delenv(name, raising=False)
     assert cli.main(["--text", "hi"]) == 2
-    assert "make -C linux xephyr" in capsys.readouterr().err
+    assert "no graphical session" in capsys.readouterr().err
 
 
 def test_cli_reports_an_unreachable_brain(capsys):

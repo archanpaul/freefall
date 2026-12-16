@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Check the Fedora packages the Linux client's X11 tests need. Prints the
+# Check the Fedora packages the Linux client and its tests need. Prints the
 # dnf line for what is missing; never runs sudo itself.
 set -euo pipefail
 
@@ -19,6 +19,14 @@ PACKAGES=(
   "gobject-introspection: the GTK fixture app (cairo typelib)"
   "gtk3: the GTK fixture app"
   "libxcb: X11 for xcffib"
+  "gstreamer1: gst-launch-1.0, which reads screen frames on Wayland"
+  "gstreamer1-plugins-base: video conversion for those frames"
+  "gstreamer1-plugins-good: PNG for those frames"
+  "pipewire-gstreamer: PipeWire for those frames"
+  "pipewire: the Wayland end-to-end test"
+  "wireplumber: the Wayland end-to-end test"
+  "mutter: the headless compositor of the Wayland end-to-end test"
+  "gtk4: the GTK 4 fixture app"
 )
 
 missing=()

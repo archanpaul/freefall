@@ -10,15 +10,16 @@ from . import walk
 
 
 class AtspiAx:
-    def __init__(self, src: walk.Source, probe: ProcessProbe) -> None:
+    def __init__(self, src: walk.Source, probe: ProcessProbe, place: walk.Place | None = None) -> None:
         self.src = src
+        self.place = place  # Wayland: where the target's windows sit in the stream
         self.probe = probe
         # Objects behind the last tree read (the session re-reads right before acting).
         self.listed: list[walk.Listed] = []
         self.last_target: TargetBinding | None = None
 
     def tree(self, target: TargetBinding, region: Rect, frame: tuple[int, int]) -> list[AxNode]:
-        roots, self.listed = walk.read_tree(self.src, target, self.probe, region, frame)
+        roots, self.listed = walk.read_tree(self.src, target, self.probe, region, frame, place=self.place)
         self.last_target = target
         return roots
 

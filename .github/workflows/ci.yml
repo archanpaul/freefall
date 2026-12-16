@@ -188,7 +188,9 @@ jobs:
       - name: System packages (Python 3.12, virtual display, test bus, accessibility bus, GTK)
         run: |
           dnf install -y --setopt=install_weak_deps=False python3.12 xorg-x11-server-Xvfb dbus-daemon \
-            at-spi2-core python3-gobject gobject-introspection gtk3 libxcb
+            at-spi2-core python3-gobject gobject-introspection gtk3 libxcb \
+            mutter pipewire wireplumber gtk4 gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good \
+            pipewire-gstreamer
       - name: The client and the brain (Python 3.12)
         run: |
           python3.12 -m venv linux/.venv
@@ -200,6 +202,8 @@ jobs:
         run: FREEFALL_PYTHON="$GITHUB_WORKSPACE/.venv/bin/python" .venv/bin/python -m pytest -p no:cacheprovider
       - name: Real X11 and AT-SPI backends against Xvfb and two GTK windows
         run: FREEFALL_XSERVER=xvfb FREEFALL_PYTHON="$GITHUB_WORKSPACE/.venv/bin/python" linux/scripts/e2e.sh
+      - name: Real Wayland backends against a headless compositor
+        run: FREEFALL_PYTHON="$GITHUB_WORKSPACE/.venv/bin/python" linux/scripts/e2e-wayland.sh
 
   swift:
     name: swift
