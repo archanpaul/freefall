@@ -7,6 +7,8 @@ from __future__ import annotations
 import io
 import json
 import os
+import pty
+import select
 import shutil
 import subprocess
 import sys
@@ -465,6 +467,73 @@ def test_the_whole_client_against_the_brain(portal, app, tmp_path):
     finally:
         if r is not None:
             r.close()
+        brain.stdin.close()
+        brain.terminate()
+        brain.wait()
+
+
+TEN_LINES = "\n".join(["Hello from Freefall"] * 10)
+
+
+@compositor
+@pytest.mark.skipif(not os.environ.get("FREEFALL_PYTHON"), reason="FREEFALL_PYTHON: a Python with the brain")
+@pytest.mark.parametrize("answer, document, code", [("y", TEN_LINES, 0), ("n", None, 1), ("stop", None, 0)])
+def test_text_with_line_breaks_waits_for_the_users_yes(portal, app, tmp_path, answer, document, code):
+    """The installed command, in a terminal of its own, against the brain."""
+    fake = portal("--window")
+    a = app(4, "--form")
+    script = f'click 200 160\ntype {json.dumps(TEN_LINES)}\ndone "typed it"\n'
+    brain = subprocess.Popen(
+        [os.environ["FREEFALL_PYTHON"], str(ROOT / "linux/scripts/fake_brain.py"), "--script", script]
+        + ["--data-dir", str(tmp_path)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        cwd=ROOT,
+    )
+    pid = None
+    screen = b""
+    try:
+        url = f"ws://127.0.0.1:{int(brain.stdout.readline().split()[1])}/v1/session"
+        args = ["--brain", url, "--private", a.name, "--mode", "background", "--seconds", "8", "--text", "ten times"]
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execv(sys.executable, [sys.executable, "-m", "freefall_linux.cli", *args])
+
+        def read(until: bytes | None, seconds: float = 20.0):
+            nonlocal screen
+            end = time.monotonic() + seconds
+            while until is None or until not in screen:
+                assert time.monotonic() < end, screen.decode()
+                if select.select([fd], [], [], 0.1)[0]:
+                    try:
+                        screen += os.read(fd, 4096)
+                    except OSError:  # the command ended
+                        assert until is None, screen.decode()
+                        return
+
+        read(b"[y/N] ")
+        time.sleep(0.5)
+        assert not a.state().get("document"), "nothing before the answer"
+        if answer == "stop":
+            fake.do("activate")
+        else:
+            os.write(fd, answer.encode() + b"\n")
+        read(None)
+        _, status = os.waitpid(pid, 0)
+        pid = None
+        text = screen.decode()
+        assert os.waitstatus_to_exitcode(status) == code, text
+        assert ("declined: " in text) == (answer != "y"), text
+        if document:
+            wait_for("the document", lambda: a.state().get("document") == document, 2.0)
+        else:
+            time.sleep(0.3)
+            assert not a.state().get("document"), text
+    finally:
+        if pid:
+            os.kill(pid, 9)
+            os.waitpid(pid, 0)
         brain.stdin.close()
         brain.terminate()
         brain.wait()

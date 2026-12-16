@@ -93,6 +93,7 @@ class InputArbiter:
 # What a client without UI answers to `confirm.request`.
 CONFIRM_DENY = "deny"
 CONFIRM_APPROVE = "approve"
+CONFIRM_ASK = "ask"  # the user, in the terminal
 
 
 class ModeRefused(ValueError):

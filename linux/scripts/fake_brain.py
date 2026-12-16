@@ -5,6 +5,8 @@ closes. No model, no key, no network beyond 127.0.0.1; the task store is in
 memory and nothing is written outside --data-dir.
 
     python linux/scripts/fake_brain.py --data-dir .scratch/fake-brain
+
+`--script TEXT` is the model's reply, in place of the built-in demo.
 """
 
 import argparse
@@ -14,11 +16,15 @@ import sys
 from websockets.asyncio.server import serve
 
 from freefall.config import Config
+from freefall.providers.fake import FakeProvider
 from freefall.server import Hub
+from freefall.server import session as session_mod
 
 
 async def main(args) -> None:
     cfg = Config(provider=args.provider, decider="fake", stt="fake:search", data_dir=args.data_dir)
+    if args.script:
+        session_mod.get_provider = lambda spec, cfg: FakeProvider("fixture", script=args.script)
     hub = Hub(cfg)
     async with serve(hub.websocket, "127.0.0.1", 0, max_size=8 << 20, origins=[None]) as server:
         port = server.sockets[0].getsockname()[1]
@@ -30,4 +36,5 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--provider", default="fake:demo")
     ap.add_argument("--data-dir", required=True)
+    ap.add_argument("--script")
     asyncio.run(main(ap.parse_args()))

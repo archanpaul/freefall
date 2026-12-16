@@ -73,6 +73,7 @@ def activate(app):
         controls += [Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 9, 1)]
         for w in controls:
             box.append(w)
+        box.append(Gtk.TextView(buffer=doc.get_buffer(), editable=False, height_request=30))
     if a.busy:
         n = [0]
 

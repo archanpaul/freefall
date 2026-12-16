@@ -5,7 +5,8 @@
 
 Dry-run is the default. `--fake` uses the fake backends (fixture frame,
 scripted accessibility tree, input recorder): nothing on this machine is
-captured or touched. A headless client denies every confirmation.
+captured or touched. The brain's confirmations are asked in the terminal; with
+no terminal to ask in, every one is declined.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from dataclasses import dataclass, field
 
 from . import CLIENT_NAME, fakes
 from . import protocol as P
+from .ask import TerminalAsk, printable
 from .backend import Backends
 from .privacy import Private, TargetBinding, private_display
 from .safety import UserEvent
@@ -110,6 +112,8 @@ class RunHooks:
     stopped_by: Callable[[], str] = lambda: "Esc pressed twice"
     # What the user should know once the first frame is out.
     notes: Callable[[], list[str]] = list
+    # Puts the brain's confirmations to the user. Without one, all are declined.
+    asker: TerminalAsk | None = None
 
 
 def disclosure(a: Args, how_to_stop: str = "Press Esc twice to stop everything.") -> str:
@@ -154,6 +158,8 @@ def run_with_output(
     c = Client(cfg, t, backends)
     try:
         c.set_user_monitor(hooks.user_events)
+        if hooks.asker is not None:
+            c.set_asker(hooks.asker)
         created = c.start(5.0)
         output(f"session {created['session']} with {created['brain']}")
         error: str | None = None
@@ -164,16 +170,18 @@ def run_with_output(
         if a.text is not None:
             c.send_text(a.text)
             start = time.monotonic()
-            error = wait_for_task(c, float(a.seconds), lambda: time.monotonic() - start)
+            error = wait_for_task(c, float(a.seconds), lambda: time.monotonic() - start - c.waited())
         # Exit: let go of anything the agent still holds.
         released = c.release_input()
         for r in c.results:
-            line = " ".join(c.lines.get(r["cmd_id"], "").split())[:100]
+            line = printable(" ".join(c.lines.get(r["cmd_id"], "").split()))[:100]
             output(f"{r['cmd_id']} ok={'true' if r['ok'] else 'false'} {line}")
             if not r["ok"]:
                 output(f"  {r.get('error', '')}")
         for s in c.said:
             output(f"say: {s}")
+        for summary, why in c.declined:
+            output(f"declined: {printable(summary)[:100]} ({why})")
         if c.stopped():
             output(f"stopped: {hooks.stopped_by()}")
         if released:

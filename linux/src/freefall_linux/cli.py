@@ -10,6 +10,7 @@ from __future__ import annotations
 import sys
 
 from . import real, runner
+from .ask import TerminalAsk
 from .transport import TransportError
 
 
@@ -28,6 +29,7 @@ def main(argv: list[str] | None = None) -> int:
             r = real.build(a.mode, a.private, lambda line: print(line, file=sys.stderr, flush=True))
             backends, hooks = r.backends, r.hooks(a.mode)
             print(runner.disclosure(a, r.how_to_stop), file=sys.stderr)
+        hooks.asker = TerminalAsk()
     except RuntimeError as e:
         if r is not None:
             r.close()

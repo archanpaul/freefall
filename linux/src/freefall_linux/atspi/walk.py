@@ -82,6 +82,7 @@ def role(name: str) -> tuple[str, bool]:
 ROLE_PASSWORD_TEXT = 40
 
 # AtspiStateType bits used here.
+EDITABLE = 7
 ENABLED = 8
 SENSITIVE = 24
 SHOWING = 25
@@ -274,6 +275,8 @@ class _Walk:
                 text = self.src.text(obj, MAX_TEXT)
             except SourceTimeout:
                 self.hung = True
+        if norm == "field" and not secure and not has_state(info.states, EDITABLE):
+            norm = "text"  # read-only, such as a text editor's overview strip
         n = AxNode(
             role=norm,
             title=_some(info.name),

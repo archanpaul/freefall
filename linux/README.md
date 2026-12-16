@@ -16,9 +16,13 @@ The rules follow the Rust client one for one, and its tests are ported here:
 - Accessibility reads only the bound target. Password fields and everything
   under them are never read.
 - Background mode acts only on the target's elements, never the pointer. A click
-  by position acts on the one listed control there, or is refused. Drive
+  by position acts on the one listed control there, or is refused. Text with
+  no field chosen goes into the window's only text field, if it has just one. Drive
   mode is refused: this headless client has no consent flow.
-- On X11, Esc twice stops everything; on Wayland, a stop shortcut does (see below). With no UI, every confirmation is denied.
+- On X11, Esc twice stops everything; on Wayland, a stop shortcut does (see below).
+- The brain asks before risky actions, such as text with a line break (it may
+  send a message). The client asks you in its terminal, and only `y` approves.
+  No answer in time, or no terminal to ask in, declines.
 
 ## Status
 

@@ -234,6 +234,25 @@ def test_a_background_click_acts_on_the_control_under_it():
     assert len(h.ax.acted) == 3 and all(a != FOCUS for _, a in h.ax.acted)
 
 
+def test_typing_without_a_field_uses_the_only_one_there_is():
+    search, name = button("Search", (600, 300, 80, 30)), _field("Name", (300, 400, 200, 30))
+    run, h = _background(search, name)
+    r = run('type "Ada"', 'type " L"')
+    assert [x["ok"] for x in r] == [True, True], r
+    assert r[0]["observed"]["element"]["title"] == "Name" and len(h.ax.acted) == 2
+
+    # Not when there are several, and not once the model has aimed elsewhere.
+    for nodes, lines in (
+        ((search, name, _field("Other", (300, 500, 200, 30))), ['type "Ada"']),
+        ((search, name), ["click 640 315", 'type "Ada"']),
+        ((search, name), ["click 10 10", 'type "Ada"']),
+    ):
+        run, h = _background(*nodes)
+        r = run(*lines)
+        assert not r[-1]["ok"] and r[-1]["error"].startswith("background_focus: "), "the brain can try again"
+        assert not any(hasattr(a, "text") for _, a in h.ax.acted)
+
+
 def test_a_background_click_is_refused_when_its_target_is_not_certain():
     run, h = _background(
         button("Under", (100, 100, 200, 100)),

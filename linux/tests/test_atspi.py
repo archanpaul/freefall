@@ -38,6 +38,8 @@ class FakeBus:
         if text is not None:
             interfaces += ["org.a11y.atspi.Text", "org.a11y.atspi.EditableText"]
         states = [0, 0] if role_name == "application" else showing()
+        if text is not None:
+            states[0] |= 1 << W.EDITABLE
         info = W.NodeInfo(role, role_name, name, "", states, interfaces, ext)
         self.nodes[o] = (info, kids, text)
 
@@ -142,6 +144,14 @@ def test_walks_only_the_target_and_never_reads_password_text():
     bus = fixture()
     roots, listed = W.read_tree(bus, TargetBinding(10, 99), PROBE, (0.0, 0.0, 10.0, 10.0), (10, 10))
     assert roots == [] and listed == [] and bus.info_reads == []
+
+
+def test_read_only_text_is_not_a_field():
+    b = fixture()
+    b.nodes[obj(":1.5", "/name")][0].states = showing()
+    roots, _ = W.read_tree(b, TARGET, PROBE, (100, 100, 400, 300), (400, 300))
+    (name,) = [n for n in roots[0].children[0].children if n.title == "Name"]
+    assert (name.role, name.value) == ("text", "Ada")
 
 
 def test_protected_text_is_never_listed_even_with_a_translated_role_name():

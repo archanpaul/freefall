@@ -14,14 +14,17 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from . import ask
 from . import lines as L
 from . import media, privacy, protocol as P
+from .ask import TerminalAsk
 from .backend import FOCUS, PRESS, AxAction, Backends, Insert
 from .plan import Mapping, PlanError
 from .plan import plan as plan_events
 from .privacy import FullScreen, Private, TargetBinding
 from .safety import (
     CONFIRM_APPROVE,
+    CONFIRM_ASK,
     CONFIRM_DENY,
     IGNORE,
     INTERRUPT,
@@ -95,6 +98,7 @@ class Client:
         self.table_serial = 0
         self.frame_tables: deque[tuple[int, list[dict]]] = deque(maxlen=KEEP_FRAMES)  # what each frame listed
         self.aim: dict | None = None  # background mode: the text field the last click landed on
+        self.aimed = False  # whether this task has sent any other input yet
         self.arbiter = InputArbiter()
         self.queue: deque[dict] = deque()  # commands not finished yet, the running one first
         self.wake: float | None = None  # when the `wait` at the front of the queue is over (monotonic)
@@ -102,6 +106,11 @@ class Client:
         self._stopped = False
         self.monitor: UserMonitor | None = None
         self.closed = False
+        self.asker: TerminalAsk | None = None
+        self.asks: deque[dict] = deque()  # confirmations the user has not answered, the one on screen first
+        self.asked_at: float | None = None  # since when one is on screen (monotonic)
+        self.asked_s = 0.0
+        self.declined: list[tuple[str, str]] = []  # what was declined, and why
         # Local-only notes (never sent to the brain or a model).
         self.log: list[str] = []
         self.said: list[str] = []
@@ -263,6 +272,7 @@ class Client:
     def pump(self, timeout: float) -> P.BrainEvent | None:
         """Receive and handle at most one message, and carry on after a `wait`
         that is over. Returns early when a `wait` ends before `timeout`."""
+        self._poll_ask()
         if self.wake is not None:
             timeout = min(timeout, max(0.0, self.wake - time.monotonic()))
         msg = self.t.recv(timeout)
@@ -291,7 +301,8 @@ class Client:
                 # held; the brain forgets its holds here too.
                 self.queue.clear()
                 self.wake = None
-                self.aim = None
+                self.aim, self.aimed = None, False
+                self._drop_asks()
                 self.release_input()
             self.labels.append(d["label"])
         elif event.kind == P.SAY:
@@ -302,9 +313,12 @@ class Client:
             self.queue.extend(d["cmds"])
             self._run_queue()
         elif event.kind == P.CONFIRM_REQUEST:
-            approved = self.cfg.confirm == CONFIRM_APPROVE and not self._stopped
-            self.log.append(f"confirm {approved}: {d['summary']}")
-            self.send(P.CONFIRM_REPLY, {"confirm_id": d["confirm_id"], "approved": approved})
+            if self.cfg.confirm == CONFIRM_ASK and self.asker is not None and not self._stopped:
+                self.asks.append(d | {"until": time.monotonic() + d["countdown_s"]})
+                self._next_ask()
+            else:
+                approved = self.cfg.confirm == CONFIRM_APPROVE and not self._stopped
+                self._answer(d, ask.YES if approved else ask.STOPPED if self._stopped else ask.NO_TERMINAL)
         elif event.kind == P.AX_QUERY:
             # Only the bound target's elements; without one, nothing (no other app is read).
             target = self.binding()
@@ -324,6 +338,56 @@ class Client:
                 P.strip_none({"query_id": d["query_id"], "elements": elements, "frame": frame})
                 | {"app": self._target_app()},
             )
+
+    # ------------------------------------------------------------------ confirmations
+
+    def set_asker(self, asker: TerminalAsk) -> None:
+        """Put the brain's confirmations to the user instead of declining them."""
+        self.asker = asker
+        self.cfg.confirm = CONFIRM_ASK
+
+    def waited(self) -> float:
+        """Seconds spent waiting for the user's answers."""
+        return self.asked_s + (time.monotonic() - self.asked_at if self.asked_at is not None else 0.0)
+
+    def _answer(self, d: dict, answer: str) -> None:
+        approved = answer == ask.YES
+        self.log.append(f"confirm {approved}: {d['summary']}")
+        if not approved:
+            self.declined.append((d["summary"], answer))
+        self.send(P.CONFIRM_REPLY, {"confirm_id": d["confirm_id"], "approved": approved})
+
+    def _next_ask(self) -> None:
+        while self.asks and self.asked_at is None:
+            d = self.asks[0]
+            answer = self.asker.ask(d["summary"], d["until"] - time.monotonic())
+            if answer is None:
+                self.asked_at = time.monotonic()
+            else:
+                self.asks.popleft()
+                self._answer(d, answer)
+
+    def _poll_ask(self) -> None:
+        if self.asked_at is None:
+            return
+        answer = self.asker.poll()
+        if answer is None:
+            return
+        self._asked()
+        self._answer(self.asks.popleft(), answer)
+        self._next_ask()
+
+    def _asked(self) -> None:
+        self.asked_s = self.waited()
+        self.asked_at = None
+
+    def _drop_asks(self) -> None:
+        """The task ended or the user stopped it: nothing is approved any more."""
+        if self.asked_at is not None:
+            self._asked()
+            self.asker.cancel()
+        while self.asks:
+            self._answer(self.asks.popleft(), ask.STOPPED)
 
     # ------------------------------------------------------------------ commands
 
@@ -380,10 +444,19 @@ class Client:
         target = self.binding()
         check_mode(self.cfg.mode, c.get("mode"), self.cfg.drive_consent, target is not None)
         aim, self.aim = self.aim, None  # only `type` right after the click uses it
+        aimed, self.aimed = self.aimed, True
         if self.cfg.mode == P.BACKGROUND and target is not None and getattr(self.b.input, "elements_only", False):
             if isinstance(line, L.Click) and line.button == L.LEFT and line.count == 1:
                 return self._click_element(c, line, target)
-            if isinstance(line, L.Type) and aim is not None:
+            if isinstance(line, L.Type):
+                if aim is None and not aimed:
+                    aim = self._only_field(c)
+                if aim is None:
+                    # The brain may try again after this one.
+                    raise CommandError(
+                        "background_focus: no text field was chosen; background mode on Linux has no keyboard, "
+                        "use type #N"
+                    )
                 observed = self._act_element(target, aim, Insert(line.text))
                 self.aim = aim
                 return observed
@@ -448,10 +521,7 @@ class Client:
         """This backend has no background pointer, so a click acts on the one control
         the frame listed at that point: a text field takes the `type` lines
         that follow, anything else is pressed."""
-        seq = _frame_of(c)
-        table = next((els for s, els in self.frame_tables if s == seq), None)
-        if table is None:
-            raise CommandError("no_frame_mapping")
+        table = self._table_of(c)
         at = (line.x, line.y)
         el = privacy.control_at(table, at)
         if el is None:
@@ -464,6 +534,19 @@ class Client:
         observed = self._act_element(target, el, None, at=at)
         self.aim = el
         return observed
+
+    def _table_of(self, c: dict) -> list[dict]:
+        seq = _frame_of(c)
+        table = next((els for s, els in self.frame_tables if s == seq), None)
+        if table is None:
+            raise CommandError("no_frame_mapping")
+        return table
+
+    def _only_field(self, c: dict) -> dict | None:
+        """Where a task's first `type` goes when the model named no field: the
+        one text field the frame listed. With several there is no telling."""
+        fields = [e for e in self._table_of(c) if e["role"] in ("field", "document", "terminal")]
+        return fields[0] if len(fields) == 1 and fields[0]["role"] == "field" else None
 
     def _run_element(self, c: dict, line: L.Line) -> dict:
         target = self.binding()
@@ -566,6 +649,7 @@ class Client:
             return d
         if d == KILL_ALL:
             self._stopped = True
+            self._drop_asks()
             scope = P.NACK_ESCAPE
         else:
             assert d == INTERRUPT
