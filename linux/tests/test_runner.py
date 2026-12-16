@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from conftest import Brain
 
@@ -61,3 +63,38 @@ def test_cli_reports_an_unreachable_brain(capsys):
     # Port 9 (discard) on loopback: nothing listens there in a test run.
     assert cli.main(["--fake", "--brain", "ws://127.0.0.1:9/v1/session", "--text", "hi"]) == 1
     assert "cannot reach the brain" in capsys.readouterr().err
+
+
+def test_the_first_frame_and_its_table_go_out_before_the_task():
+    from freefall_linux import fakes
+    from freefall_linux.privacy import AxNode, Private, TargetBinding
+    from freefall_linux.runner import first_frame
+    from freefall_linux.session import Client, ClientConfig
+    from freefall_linux.transport import mem_pair
+
+    target = TargetBinding(4242, 1)
+    backends, h = fakes.backends(target)
+    h.ax.nodes = [AxNode("button", title="Press me", owner=target, rect=(10, 10, 80, 30))]
+    painted = list(h.capture.windows_list)
+    h.capture.windows_list = []  # not repainted since the redirect: no frame yet
+    client_end, brain_end = mem_pair()
+    cl = Client(ClientConfig("test/0", scope=Private(1, target, "Fixture")), client_end, backends)
+    calls = []
+
+    def clock():
+        calls.append(None)
+        if len(calls) == 3:
+            h.capture.windows_list = painted  # the app repainted
+        return len(calls) * 0.1
+
+    assert first_frame(cl, 3.0, clock)
+    kinds = []
+    while (m := brain_end.recv(0)) is not None:
+        if hasattr(m, "text"):
+            kinds.append(json.loads(m.text)["type"])
+    assert kinds == ["media.frame.meta", "ax.elements"]
+
+    h.capture.windows_list = []
+    cl2 = Client(ClientConfig("test/0", scope=Private(1, target, "Fixture")), mem_pair()[0], backends)
+    ticks = iter(i * 0.5 for i in range(100))
+    assert not first_frame(cl2, 1.0, lambda: next(ticks)), "gives up after the budget"

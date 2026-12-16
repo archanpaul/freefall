@@ -30,7 +30,9 @@ class Binary:
 
 @dataclass(frozen=True)
 class Closed:
-    pass
+    """The connection ended: `why` says who closed it, with the code and reason."""
+
+    why: str = "the connection closed"
 
 
 Incoming = Union[Text, Binary, Closed]
@@ -83,6 +85,18 @@ def loopback_addr(url: str) -> tuple[str, int, int]:
     return sockaddr[0], port, family
 
 
+def _close_reason(e) -> str:
+    """Who closed the WebSocket, with the code and reason when there is one."""
+    if e.rcvd is not None:
+        why = f"brain closed the session (code {e.rcvd.code}{': ' + e.rcvd.reason if e.rcvd.reason else ''})"
+    elif e.sent is not None:
+        why = f"this client closed the session (code {e.sent.code}{': ' + e.sent.reason if e.sent.reason else ''})"
+    else:
+        why = "the connection to the brain was lost"
+    cause = e.__cause__ or e.__context__
+    return f"{why}: {cause}" if cause is not None and str(cause) else why
+
+
 class WsTransport:
     def __init__(self, ws) -> None:
         self._ws = ws
@@ -97,6 +111,10 @@ class WsTransport:
         except OSError as e:
             raise TransportError(f"cannot reach the brain: {e}") from None
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        # websockets keeps the timeout of a socket it is handed, and its reader
+        # thread would end the session after that long without a message, as
+        # while a model plans. `open_timeout` bounds the handshake instead.
+        sock.settimeout(None)
         try:
             # max_size=None: the brain's messages are small, but a refusal of
             # a large one would end the session for no good reason.
@@ -125,8 +143,8 @@ class WsTransport:
             msg = self._ws.recv(timeout=max(timeout, 0.001))
         except TimeoutError:
             return None
-        except ConnectionClosed:
-            return Closed()
+        except ConnectionClosed as e:
+            return Closed(_close_reason(e))
         return Text(msg) if isinstance(msg, str) else Binary(bytes(msg))
 
     def close(self) -> None:

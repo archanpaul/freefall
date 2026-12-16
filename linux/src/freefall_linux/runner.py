@@ -29,6 +29,9 @@ USAGE = (
 # The fake app instance `--private` binds to in fake runs.
 FAKE_TARGET = TargetBinding(pid=4242, start_time=1)
 TASK_TIMEOUT = "timed out before the task ended"
+# How long a run waits for its first frame before it sends the task. Private
+# mode sends no frame until the target has repainted since it was redirected.
+FIRST_FRAME_S = 3.0
 
 
 class UsageError(ValueError):
@@ -152,8 +155,9 @@ def run_with_output(
         c.set_user_monitor(hooks.user_events)
         created = c.start(5.0)
         output(f"session {created['session']} with {created['brain']}")
-        c.capture_once()
         error: str | None = None
+        if not first_frame(c, FIRST_FRAME_S):
+            output("note: no frame yet; the brain starts without seeing the app")
         if a.text is not None:
             c.send_text(a.text)
             start = time.monotonic()
@@ -173,6 +177,22 @@ def run_with_output(
     finally:
         c.close()
         t.close()
+
+
+def first_frame(c: Client, budget: float, clock: Callable[[], float] = time.monotonic) -> bool:
+    """Send the first frame, and its element table, before the task.
+
+    The brain starts the first turn on the first frame after the task, and
+    waits briefly for that frame's element table only once it has had a table.
+    A task sent before any frame would plan from the screenshot alone:
+    coordinates, which background mode on Linux refuses."""
+    end = clock() + budget
+    while True:
+        if c.capture_once():
+            return True
+        if c.stopped() or c.guard.tripped is not None or clock() >= end:
+            return False
+        c.pump(min(0.1, max(0.0, end - clock())))
 
 
 def wait_for_task(c: Client, budget: float, elapsed: Callable[[], float]) -> str | None:

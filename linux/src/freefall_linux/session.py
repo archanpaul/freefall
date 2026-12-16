@@ -259,7 +259,7 @@ class Client:
         if isinstance(msg, Binary):
             return None  # agent voice: not in this client
         if isinstance(msg, Closed):
-            raise SessionError("brain closed the session")
+            raise SessionError(msg.why)
         try:
             event = P.parse_event(msg.text)
         except P.ProtocolError as e:
