@@ -1,7 +1,7 @@
 # The merge gate. Every pull request and every push to main runs the same
 # checks as `make ci` (CONTRIBUTING.md), one job per part, so each job name is
 # a short, stable required check: lint, schema, python-*, rust-*, linux-e2e,
-# swift, install, gitleaks, audit, workflows, leak-scan, dependency-review.
+# linux-python, swift, install, gitleaks, audit, workflows, leak-scan, dependency-review.
 # Read-only token, no secrets, no pull_request_target, actions pinned by commit.
 name: CI
 
@@ -170,6 +170,36 @@ jobs:
         run: cargo build --locked --manifest-path clients/Cargo.toml -p freefall-linux --features pipewire
       - name: AppImage with the bundled brain (built, never uploaded)
         run: clients/linux/packaging/build-appimage.sh
+
+  # The Python Linux client (linux/, standalone) on Fedora: its unit, session
+  # and schema tests, then its real X11 and AT-SPI backends under Xvfb against
+  # two GTK windows and the brain with the fake model (make -C linux e2e).
+  # No desktop session in a container, so the test bus is dbus-daemon.
+  linux-python:
+    name: linux-python
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: registry.fedoraproject.org/fedora:45@sha256:0005c3654f184a2d37d45c1e9d9ab9e036b810af02b02d689aef0949bcf73b4a
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: System packages (Python 3.12, virtual display, test bus, accessibility bus, GTK)
+        run: |
+          dnf install -y --setopt=install_weak_deps=False python3.12 xorg-x11-server-Xvfb dbus-daemon \
+            at-spi2-core python3-gobject gobject-introspection gtk3 libxcb
+      - name: The client and the brain (Python 3.12)
+        run: |
+          python3.12 -m venv linux/.venv
+          linux/.venv/bin/pip install --disable-pip-version-check -e "linux[dev]"
+          python3.12 -m venv .venv
+          .venv/bin/pip install --disable-pip-version-check -e ".[dev]"
+      - name: Unit, session and schema tests, and the client against the brain
+        working-directory: linux
+        run: FREEFALL_PYTHON="$GITHUB_WORKSPACE/.venv/bin/python" .venv/bin/python -m pytest -p no:cacheprovider
+      - name: Real X11 and AT-SPI backends against Xvfb and two GTK windows
+        run: FREEFALL_XSERVER=xvfb FREEFALL_PYTHON="$GITHUB_WORKSPACE/.venv/bin/python" linux/scripts/e2e.sh
 
   swift:
     name: swift

@@ -16,6 +16,7 @@ PACKAGES=(
   "systemd: systemd-socket-activate, which hands the test bus its socket"
   "at-spi2-core: the accessibility bus"
   "python3-gobject: the GTK fixture app"
+  "gobject-introspection: the GTK fixture app (cairo typelib)"
   "gtk3: the GTK fixture app"
   "libxcb: X11 for xcffib"
 )

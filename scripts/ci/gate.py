@@ -28,26 +28,42 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 PIN = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?==([A-Za-z0-9.+!-]+)$")
 
 
+# Every project with Python dependencies: the brain and the Python Linux client.
+PYPROJECTS = ("pyproject.toml", "linux/pyproject.toml")
+
+
 def pins(out: Path | None) -> list[str]:
-    """Every requirement in pyproject.toml (runtime, build and every extra) must be `name==version`."""
-    data = tomllib.loads((ROOT / "pyproject.toml").read_text())
-    reqs = list(data["project"].get("dependencies", []))
-    for extra in data["project"].get("optional-dependencies", {}).values():
-        reqs += extra
-    reqs += data.get("build-system", {}).get("requires", [])
-    problems, lines = [], []
-    for req in reqs:
-        spec = req.split(";", 1)[0].strip()
-        m = PIN.match(spec.replace(" ", ""))
-        if not m:
-            problems.append(f"pyproject.toml: not pinned to an exact version: {req}")
+    """Every requirement in each of PYPROJECTS (runtime, build and every extra)
+    must be `name==version`, and a package pinned in two of them must be pinned
+    to the same version. `out` gets the union, for pip-audit."""
+    problems: list[str] = []
+    versions: dict[str, tuple[str, str]] = {}  # lower-cased name -> (line, where)
+    for rel in PYPROJECTS:
+        path = ROOT / rel
+        if not path.is_file():
             continue
-        line = f"{m.group(1)}=={m.group(3)}"
-        if line not in lines:
-            lines.append(line)
+        data = tomllib.loads(path.read_text())
+        reqs = list(data["project"].get("dependencies", []))
+        for extra in data["project"].get("optional-dependencies", {}).values():
+            reqs += extra
+        reqs += data.get("build-system", {}).get("requires", [])
+        for req in reqs:
+            spec = req.split(";", 1)[0].strip()
+            m = PIN.match(spec.replace(" ", ""))
+            if not m:
+                problems.append(f"{rel}: not pinned to an exact version: {req}")
+                continue
+            line = f"{m.group(1)}=={m.group(3)}"
+            key = m.group(1).lower().replace("_", "-").replace(".", "-")
+            seen = versions.get(key)
+            if seen is None:
+                versions[key] = (line, rel)
+            elif seen[0].split("==")[1] != m.group(3):
+                problems.append(f"{rel}: {line} differs from {seen[0]} in {seen[1]}")
     if out and not problems:
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text("".join(line + "\n" for line in sorted(lines, key=str.lower)))
+        lines = sorted((line for line, _ in versions.values()), key=str.lower)
+        out.write_text("".join(line + "\n" for line in lines))
     return problems
 
 

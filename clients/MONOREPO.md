@@ -21,6 +21,7 @@ clients/
   linux/                   Rust: Linux backends and the freefall-linux binary
   scripts/fake_brain.py    the real brain with the scripted fake model, for client tests
   Cargo.toml, Cargo.lock   Rust workspace, every dependency pinned
+linux/                     Python: a standalone Linux client (Fedora first, X11), see linux/README.md
 protocol/
   freefall-protocol.v1.json   the protocol as JSON Schema (2020-12)
   README.md
@@ -39,6 +40,7 @@ The brain and the macOS client will later move to `brain/` and
 | macOS client | `make app` | `make test-macos` |
 | Windows client | `make build-clients` | `make test-windows`; `make check-windows` type-checks the real backends from any OS |
 | Linux client | `make build-clients`, `make appimage-linux` (Linux) | `make test-linux`, `make check-linux` (type-check for Linux from any OS), `make e2e-linux` (Linux: Xvfb, at-spi2-core, GTK) |
+| Linux client (Python, `linux/`) | `make -C linux venv` | `make linux-py-test`; `make linux-py-e2e` (Linux: Xephyr on a desktop, Xvfb headless) |
 | All Rust clients | | `make test-clients` (adds end-to-end runs against the real brain with the fake model) |
 | Protocol | | `make test-protocol` (the spec against the brain, the Swift client and the Rust clients) |
 | Everything | | `make test-all` |

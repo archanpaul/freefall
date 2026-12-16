@@ -493,6 +493,8 @@ Pull requests are welcome. Tests run offline with no network and no real input. 
 make test                     # Python tests, then Swift tests (CI runs the same on macOS)
 ```
 
+A standalone Python client for Linux (Fedora first, X11) is in [linux/](linux/README.md), beside the Rust one in `clients/linux/`.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
