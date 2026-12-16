@@ -9,15 +9,8 @@ from __future__ import annotations
 
 import sys
 
-from . import runner
-from .display import require_x11
+from . import real, runner
 from .transport import TransportError
-
-
-def real_hooks_and_backends(a: runner.Args):
-    """The real Linux backends for this run (X11 session only)."""
-    require_x11()
-    raise RuntimeError("the real X11 backends are not built yet; use --fake (see linux/README.md)")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -27,13 +20,17 @@ def main(argv: list[str] | None = None) -> int:
     except runner.UsageError as e:
         print(e, file=sys.stderr)
         return 2
+    r = None
     try:
         if a.fake:
             backends, hooks = runner.fake_backends(a), runner.RunHooks()
         else:
-            backends, hooks = real_hooks_and_backends(a)
+            r = real.build(a.mode, a.private)
+            backends, hooks = r.backends, r.hooks(a.mode)
             print(runner.disclosure(a), file=sys.stderr)
     except RuntimeError as e:
+        if r is not None:
+            r.close()
         print(f"error: {e}", file=sys.stderr)
         return 2
     try:
@@ -42,6 +39,9 @@ def main(argv: list[str] | None = None) -> int:
         # Lines already went to stdout, so a failed task still shows its results.
         print(f"error: {e}", file=sys.stderr)
         return 1
+    finally:
+        if r is not None:
+            r.close()
     return 0
 
 

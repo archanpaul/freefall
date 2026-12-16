@@ -6,7 +6,7 @@ PY := .venv/bin/python
 # The brain, for the fake-brain and end-to-end runs (the repository's .venv).
 BRAIN_PY := $(ROOT)/.venv/bin/python
 
-.PHONY: help venv test spec fake-brain brain-venv deps clean
+.PHONY: help venv test spec e2e xephyr fake-brain brain-venv deps clean
 
 help:
 	@echo "make venv        linux/.venv on Python 3.12 with the client and its test tools"
@@ -14,6 +14,8 @@ help:
 	@echo "make spec        client payloads against protocol/freefall-protocol.v1.json"
 	@echo "make brain-venv  the brain in the repository's .venv (Python 3.12), for fake-brain"
 	@echo "make fake-brain  the real brain with the scripted fake model (no key); prints PORT n"
+	@echo "make e2e         real X11 + AT-SPI backends in Xephyr (Xvfb headless) with GTK fixtures and the brain"
+	@echo "make xephyr      a Xephyr playground with the fixtures and a shell pointed at it"
 	@echo "make deps        check the Fedora packages the X11 tests need"
 
 venv:
@@ -31,6 +33,13 @@ spec: venv
 brain-venv:
 	@if [ ! -x $(BRAIN_PY) ]; then uv venv --quiet --python 3.12 $(ROOT)/.venv; fi
 	uv pip install --quiet --python $(BRAIN_PY) -e '$(ROOT)[dev]'
+
+# FREEFALL_XSERVER=xvfb runs it headless, as CI does.
+e2e: venv brain-venv
+	FREEFALL_PYTHON=$(BRAIN_PY) scripts/e2e.sh
+
+xephyr: venv
+	scripts/xephyr-session.sh
 
 fake-brain: brain-venv
 	@mkdir -p $(ROOT)/.scratch/fake-brain

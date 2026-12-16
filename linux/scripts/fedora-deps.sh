@@ -12,7 +12,8 @@ fi
 PACKAGES=(
   "xorg-x11-server-Xephyr: nested X server for the end-to-end test on your desktop"
   "xorg-x11-server-Xvfb: headless X server (CI, SSH)"
-  "dbus-daemon: dbus-run-session, a throwaway session bus for the tests"
+  "dbus-broker: a throwaway session bus for the tests (Fedora's default bus)"
+  "systemd: systemd-socket-activate, which hands the test bus its socket"
   "at-spi2-core: the accessibility bus"
   "python3-gobject: the GTK fixture app"
   "gtk3: the GTK fixture app"

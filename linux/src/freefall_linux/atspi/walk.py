@@ -1,0 +1,255 @@
+"""AT-SPI accessibles to normalized nodes, and the walk over one application's
+tree (port of atspi.rs).
+
+The walk is pure over `Source`: the real source talks D-Bus (`bus`), tests
+use a scripted one. Rules it keeps:
+
+- Only the application whose D-Bus connection pid is the bound target (and
+  whose /proc start time matches) is walked. Other applications' trees are
+  never read: for them only the pid of the connection is asked.
+- Password text is never read: no Text call is made on it, and nothing under
+  it is walked or listed.
+- Hidden subtrees (no SHOWING state) are skipped, and the walk is capped.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Protocol
+
+from ..privacy import AxNode, ProcessProbe, Rect, TargetBinding
+
+_ROLES = {
+    "password text": "field",
+    "push button": "button",
+    "toggle button": "button",
+    "button": "button",
+    "text": "field",
+    "entry": "field",
+    "editbar": "field",
+    "terminal": "terminal",  # not a text field for the focus floor: Return runs a command
+    "link": "link",
+    "page tab": "tab",
+    "menu item": "menuitem",
+    "check menu item": "menuitem",
+    "radio menu item": "menuitem",
+    "table cell": "cell",
+    "list item": "row",
+    "table row": "row",
+    "tree item": "row",
+    "check box": "checkbox",
+    "radio button": "radio",
+    "combo box": "combobox",
+    "slider": "slider",
+    "spin button": "slider",
+    "label": "text",
+    "static": "text",
+    "paragraph": "text",
+    "heading": "text",
+    "caption": "text",
+    "image": "image",
+    "icon": "image",
+    "frame": "window",
+    "window": "window",
+    "dialog": "window",
+}
+
+
+def role(name: str) -> tuple[str, bool]:
+    """AT-SPI role name to a normalized role, and whether it is protected text
+    (never listed)."""
+    return _ROLES.get(name, "group"), name == "password text"
+
+
+# ATSPI_ROLE_PASSWORD_TEXT: checked as well as the name, so a translated role
+# name can not hide a password field.
+ROLE_PASSWORD_TEXT = 40
+
+# AtspiStateType bits used here.
+ENABLED = 8
+SENSITIVE = 24
+SHOWING = 25
+VISIBLE = 30
+
+
+def has_state(states: list[int], bit: int) -> bool:
+    """Whether `bit` is set in an AT-SPI state set (`au`, 32 states per word)."""
+    i = bit // 32
+    return i < len(states) and bool(states[i] & (1 << (bit % 32)))
+
+
+@dataclass(frozen=True)
+class ObjRef:
+    """An accessible object: D-Bus unique name of its application plus path."""
+
+    bus: str
+    path: str
+
+
+@dataclass
+class NodeInfo:
+    role: int = 0
+    role_name: str = ""
+    name: str = ""
+    description: str = ""
+    states: list[int] = field(default_factory=list)
+    interfaces: list[str] = field(default_factory=list)
+    extents: tuple[int, int, int, int] | None = None  # Component.GetExtents, screen coordinates
+
+    def secure(self) -> bool:
+        return self.role == ROLE_PASSWORD_TEXT or role(self.role_name)[1]
+
+    def has(self, iface: str) -> bool:
+        return any(i == iface or i.rsplit(".", 1)[-1] == iface for i in self.interfaces)
+
+
+class Source(Protocol):
+    """The D-Bus side of AT-SPI. The walk calls `text` only for nodes that are
+    not password text."""
+
+    def apps(self) -> list[ObjRef]: ...
+    def pid(self, bus: str) -> int | None: ...
+    def info(self, obj: ObjRef) -> NodeInfo: ...
+    def children(self, obj: ObjRef) -> list[ObjRef]: ...
+    def text(self, obj: ObjRef, max_chars: int) -> str | None: ...
+    def do_action(self, obj: ObjRef, preferred: tuple[str, ...]) -> None:
+        """Action.DoAction on the first action named in `preferred`. An element
+        with none of them is refused: action 0 could be anything."""
+        ...
+
+    def grab_focus(self, obj: ObjRef) -> None: ...
+    def insert_text(self, obj: ObjRef, text: str) -> None: ...
+
+
+MAX_NODES = 3000
+MAX_DEPTH = 48
+MAX_TEXT = 500
+PRESS_ACTIONS = ("click", "press", "activate", "toggle", "jump", "open")
+
+
+@dataclass(frozen=True)
+class Listed:
+    """One listed element and the object it came from (for acting on it)."""
+
+    role: str
+    title: str | None
+    label: str | None
+    rect: tuple[int, int, int, int]
+    obj: ObjRef
+
+
+def _some(s: str) -> str | None:
+    return s if s.strip() else None
+
+
+def _round(v: float) -> int:
+    # Rust's f64::round: half away from zero.
+    return int(v + 0.5) if v >= 0 else -int(-v + 0.5)
+
+
+def to_frame(e: tuple[int, int, int, int], region: Rect, frame: tuple[int, int]) -> tuple[int, int, int, int]:
+    """Screen extents to pixels of a frame that shows `region` at `frame` size."""
+    sx, sy = frame[0] / region[2], frame[1] / region[3]
+    return (
+        _round((e[0] - region[0]) * sx),
+        _round((e[1] - region[1]) * sy),
+        _round(e[2] * sx),
+        _round(e[3] * sy),
+    )
+
+
+def _alive(probe: ProcessProbe, target: TargetBinding) -> bool:
+    return probe.start_time(target.pid) == target.start_time
+
+
+def target_apps(src: Source, target: TargetBinding, probe: ProcessProbe) -> list[ObjRef]:
+    """The bound target's application roots: only connections whose pid is the
+    target and whose process start time still matches."""
+    return [a for a in src.apps() if src.pid(a.bus) == target.pid and _alive(probe, target)]
+
+
+class _Walk:
+    def __init__(self, src: Source, target: TargetBinding, probe: ProcessProbe, buses, region, frame) -> None:
+        self.src, self.target, self.probe = src, target, probe
+        self.buses: dict[str, bool] = buses  # every bus name met so far, and whether it is the target's
+        self.region, self.frame = region, frame
+        self.nodes = 0
+        self.listed: list[Listed] = []
+
+    def owned_by_target(self, bus: str) -> bool:
+        """A child can live on another connection (an embedded plug): it is
+        walked only when that connection's pid is the target too."""
+        if bus not in self.buses:
+            self.buses[bus] = self.src.pid(bus) == self.target.pid and _alive(self.probe, self.target)
+        return self.buses[bus]
+
+    def node(self, obj: ObjRef, depth: int) -> AxNode | None:
+        if depth > MAX_DEPTH or self.nodes >= MAX_NODES:
+            return None
+        self.nodes += 1
+        try:
+            info = self.src.info(obj)
+        except Exception:
+            return None
+        # The application root has no SHOWING state; below it, hidden subtrees
+        # (other tabs, closed menus) are skipped.
+        if depth > 0 and not has_state(info.states, SHOWING):
+            return None
+        secure = info.secure()
+        rect = to_frame(info.extents, self.region, self.frame) if info.extents else (0, 0, 0, 0)
+        norm, _ = role("password text" if secure else info.role_name)
+        enabled = has_state(info.states, ENABLED) or has_state(info.states, SENSITIVE)
+        # Password text: no Text call, no children, never listed.
+        text = None
+        if not secure and norm in ("field", "terminal") and info.has("Text"):
+            text = self.src.text(obj, MAX_TEXT)
+        n = AxNode(
+            role=norm,
+            title=_some(info.name),
+            label=_some(info.description),
+            value=None if secure else text,
+            enabled=enabled,
+            secure=secure,
+            owner=self.target,
+            rect=rect,
+        )
+        if secure:
+            return n
+        self.listed.append(Listed(norm, n.title, n.label, rect, obj))
+        try:
+            kids = self.src.children(obj)
+        except Exception:
+            kids = []
+        for child in kids:
+            if child.bus != obj.bus and not self.owned_by_target(child.bus):
+                continue
+            c = self.node(child, depth + 1)
+            if c is not None:
+                n.children.append(c)
+        return n
+
+
+def read_tree(
+    src: Source, target: TargetBinding, probe: ProcessProbe, region: Rect, frame: tuple[int, int]
+) -> tuple[list[AxNode], list[Listed]]:
+    """Walk the target's applications into nodes (rects in frame pixels), and
+    the objects behind every listable node."""
+    apps = target_apps(src, target, probe)
+    w = _Walk(src, target, probe, {a.bus: True for a in apps}, region, frame)
+    roots = [n for n in (w.node(a, 0) for a in apps) if n is not None]
+    return roots, w.listed
+
+
+def find(listed: list[Listed], element: dict) -> Listed | None:
+    """The listed object an element of the table refers to (same role, title,
+    label and rect as the last walk saw)."""
+    rect = (element.get("x"), element.get("y"), element.get("w"), element.get("h"))
+    for item in listed:
+        if (
+            item.role == element.get("role")
+            and item.title == element.get("title")
+            and item.label == element.get("label")
+            and item.rect == rect
+        ):
+            return item
+    return None
