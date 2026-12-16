@@ -206,6 +206,36 @@ def _half(v: int) -> int:
     return int(v / 2) if v < 0 else v // 2
 
 
+def _covers(rect, at: tuple[int, int]) -> bool:
+    x, y, w, h = rect
+    return x <= at[0] < x + w and y <= at[1] < y + h
+
+
+def control_at(table: list[dict], at: tuple[int, int]) -> dict | None:
+    """The innermost listed control at a point. None when there is none, or
+    when controls overlap without one lying inside the other: the table does
+    not say which is on top."""
+
+    def rect(e: dict) -> tuple:
+        return e["x"], e["y"], e["w"], e["h"]
+
+    hits = [e for e in table if e["role"] in CONTROLS and _covers(rect(e), at)]
+    if not hits:
+        return None
+    best = min(hits, key=lambda e: e["w"] * e["h"])
+    x, y, w, h = rect(best)
+    for e in hits:
+        ex, ey, ew, eh = rect(e)
+        if x < ex - 1 or y < ey - 1 or x + w > ex + ew + 1 or y + h > ey + eh + 1:
+            return None
+    return best
+
+
+def secure_at(roots: list[AxNode], at: tuple[int, int]) -> bool:
+    """Whether a password field is at the point. Those are never listed."""
+    return any((n.secure and _covers(n.rect, at)) or secure_at(n.children, at) for n in roots)
+
+
 def element_table(roots: list[AxNode], binding: TargetBinding, frame: tuple[int, int]) -> tuple[list[dict], bool]:
     """The numbered element table of the bound target: enabled controls, then
     disabled ones, then text and images, each in reading order; at most 150

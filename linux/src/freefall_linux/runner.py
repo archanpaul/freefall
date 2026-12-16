@@ -108,6 +108,8 @@ class RunHooks:
     user_events: UserMonitor = field(default=_no_user_input)
     # What stopped the run, for its "stopped:" line.
     stopped_by: Callable[[], str] = lambda: "Esc pressed twice"
+    # What the user should know once the first frame is out.
+    notes: Callable[[], list[str]] = list
 
 
 def disclosure(a: Args, how_to_stop: str = "Press Esc twice to stop everything.") -> str:
@@ -157,6 +159,8 @@ def run_with_output(
         error: str | None = None
         if not first_frame(c, FIRST_FRAME_S):
             output("note: no frame yet; the brain starts without seeing the app")
+        for note in hooks.notes():
+            output(f"note: {note}")
         if a.text is not None:
             c.send_text(a.text)
             start = time.monotonic()
@@ -164,7 +168,10 @@ def run_with_output(
         # Exit: let go of anything the agent still holds.
         released = c.release_input()
         for r in c.results:
-            output(f"{r['cmd_id']} ok={'true' if r['ok'] else 'false'} {r.get('error', '')}")
+            line = " ".join(c.lines.get(r["cmd_id"], "").split())[:100]
+            output(f"{r['cmd_id']} ok={'true' if r['ok'] else 'false'} {line}")
+            if not r["ok"]:
+                output(f"  {r.get('error', '')}")
         for s in c.said:
             output(f"say: {s}")
         if c.stopped():

@@ -123,7 +123,10 @@ start_atspi() {
     [ -x "$c" ] && launcher="$c" && break
   done
   [ -n "$launcher" ] || { echo "at-spi-bus-launcher not found: sudo dnf install at-spi2-core" >&2; return 2; }
-  "$launcher" --launch-immediately >"$scratch/atspi.log" 2>&1 &
+  # Its socket is named after the display number, so in the shared runtime
+  # directory a second test session on the same number would replace it.
+  mkdir -p -m 700 "$scratch/a11y"
+  XDG_RUNTIME_DIR="$scratch/a11y" "$launcher" --launch-immediately >"$scratch/atspi.log" 2>&1 &
   ATSPI_PID=$!
   export NO_AT_BRIDGE=0 GTK_A11Y=atspi
   sleep 0.5

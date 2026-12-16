@@ -15,7 +15,8 @@ The rules follow the Rust client one for one, and its tests are ported here:
   frame from anything else, or a reused pid, stops capture for good.
 - Accessibility reads only the bound target. Password fields and everything
   under them are never read.
-- Background mode acts only on the target's elements, never the pointer. Drive
+- Background mode acts only on the target's elements, never the pointer. A click
+  by position acts on the one listed control there, or is refused. Drive
   mode is refused: this headless client has no consent flow.
 - On X11, Esc twice stops everything; on Wayland, a stop shortcut does (see below). With no UI, every confirmation is denied.
 
@@ -45,7 +46,7 @@ linux/.venv/bin/freefall-linux --private gnome-text-editor --text "..."
 - **Pick the right window.** Wayland does not say which app a window belongs
   to, so in Private mode the brain sees whichever window you pick. Elements
   still come only from the app you named. If the picked window matches none of
-  its windows, they are listed without positions.
+  its windows, the brain gets no elements to act on, and the client says so.
 - **Stopping.** Apps can not see keys typed elsewhere, so there is no Esc
   twice, and your own typing or clicking does not pause the agent. Use the stop
   shortcut the client prints at the start, or "stop sharing" in the top bar.

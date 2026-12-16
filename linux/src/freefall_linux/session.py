@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 from . import lines as L
 from . import media, privacy, protocol as P
-from .backend import FOCUS, PRESS, Backends, Insert
+from .backend import FOCUS, PRESS, AxAction, Backends, Insert
 from .plan import Mapping, PlanError
 from .plan import plan as plan_events
 from .privacy import FullScreen, Private, TargetBinding
@@ -65,6 +65,16 @@ KEEP_FRAMES = 16
 KEEP_TABLES = 8
 
 
+def _frame_of(c: dict) -> int:
+    """The frame a command's coordinates are in."""
+    seq = c.get("frame_seq")
+    if seq is None:
+        seq = c.get("seq")
+    if seq is None:
+        raise CommandError("no_frame_mapping")
+    return seq
+
+
 def _result(cmd_id: str, at: float, *, observed: dict | None = None, error: str | None = None) -> dict:
     return P.strip_none({"cmd_id": cmd_id, "ok": error is None, "at": at, "error": error, "observed": observed})
 
@@ -83,6 +93,8 @@ class Client:
         self.tables: deque[tuple[str, list[dict]]] = deque()
         self.last_table: tuple[list[dict], tuple[int, int]] | None = None
         self.table_serial = 0
+        self.frame_tables: deque[tuple[int, list[dict]]] = deque(maxlen=KEEP_FRAMES)  # what each frame listed
+        self.aim: dict | None = None  # background mode: the text field the last click landed on
         self.arbiter = InputArbiter()
         self.queue: deque[dict] = deque()  # commands not finished yet, the running one first
         self.wake: float | None = None  # when the `wait` at the front of the queue is over (monotonic)
@@ -95,6 +107,7 @@ class Client:
         self.said: list[str] = []
         self.labels: list[str] = []
         self.results: list[dict] = []
+        self.lines: dict[str, str] = {}  # what each command said, for the run's output
 
     # ------------------------------------------------------------------ basics
 
@@ -219,6 +232,7 @@ class Client:
             self.log.append(f"no element table: {e or type(e).__name__}")
             return
         elements, truncated = privacy.element_table(tree, target, size)
+        self.frame_tables.append((seq, elements))
         if self.last_table == (elements, size) and self.tables:
             self.send(
                 P.AX_ELEMENTS,
@@ -277,6 +291,7 @@ class Client:
                 # held; the brain forgets its holds here too.
                 self.queue.clear()
                 self.wake = None
+                self.aim = None
                 self.release_input()
             self.labels.append(d["label"])
         elif event.kind == P.SAY:
@@ -344,6 +359,7 @@ class Client:
         self.send(P.COMMAND_RESULTS, {"results": results})
 
     def _execute(self, c: dict) -> dict:
+        self.lines[c["cmd_id"]] = c["line"]
         try:
             observed = self._run(c)
         except (CommandError, ModeRefused, L.LineError, PlanError) as e:
@@ -363,6 +379,14 @@ class Client:
             return {"via": "noop"}
         target = self.binding()
         check_mode(self.cfg.mode, c.get("mode"), self.cfg.drive_consent, target is not None)
+        aim, self.aim = self.aim, None  # only `type` right after the click uses it
+        if self.cfg.mode == P.BACKGROUND and target is not None and getattr(self.b.input, "elements_only", False):
+            if isinstance(line, L.Click) and line.button == L.LEFT and line.count == 1:
+                return self._click_element(c, line, target)
+            if isinstance(line, L.Type) and aim is not None:
+                observed = self._act_element(target, aim, Insert(line.text))
+                self.aim = aim
+                return observed
         if L.is_element(line):
             return self._run_element(c, line)
         if isinstance(line, L.Release) and line.key == "all":
@@ -372,11 +396,7 @@ class Client:
             return {"via": "hid-events", "released": self._release(back=False)}
         if isinstance(line, L.Open):
             return self._open(line.target)
-        seq = c.get("frame_seq")
-        if seq is None:
-            seq = c.get("seq")
-        if seq is None:
-            raise CommandError("no_frame_mapping")
+        seq = _frame_of(c)
         mapping = next((m for s, m in self.frames if s == seq), None)
         if mapping is None:
             raise CommandError("no_frame_mapping")
@@ -424,6 +444,27 @@ class Client:
             return {"via": "dry-run", "planned": ["open"]}
         raise CommandError("bad_command: this client cannot open apps or folders yet")
 
+    def _click_element(self, c: dict, line: L.Click, target: TargetBinding) -> dict:
+        """This backend has no background pointer, so a click acts on the one control
+        the frame listed at that point: a text field takes the `type` lines
+        that follow, anything else is pressed."""
+        seq = _frame_of(c)
+        table = next((els for s, els in self.frame_tables if s == seq), None)
+        if table is None:
+            raise CommandError("no_frame_mapping")
+        at = (line.x, line.y)
+        el = privacy.control_at(table, at)
+        if el is None:
+            raise CommandError(
+                f"bad_command: no single listed control at {line.x},{line.y}; background mode on Linux "
+                "acts on elements only (press #N, type #N)"
+            )
+        if el["role"] not in ("field", "document"):
+            return self._act_element(target, el, PRESS, at=at)
+        observed = self._act_element(target, el, None, at=at)
+        self.aim = el
+        return observed
+
     def _run_element(self, c: dict, line: L.Line) -> dict:
         target = self.binding()
         if target is None:
@@ -440,6 +481,19 @@ class Client:
         el = next((e for e in table if e.get("n") == n), None)
         if el is None:
             raise CommandError("stale_target")
+        if isinstance(line, L.PressElement):
+            action = PRESS
+        elif isinstance(line, L.FocusElement):
+            action = FOCUS
+        else:
+            action = Insert(line.text)
+        return self._act_element(target, el, action)
+
+    def _act_element(
+        self, target: TargetBinding, el: dict, action: AxAction | None, at: tuple[int, int] | None = None
+    ) -> dict:
+        """Act on an element of a table that was sent. No action only checks
+        that it could be acted on; `at` is the point of the click it came from."""
         # Re-read: the element must still be there with the same role, name and frame.
         if not self.frames:
             raise CommandError("no_frame_mapping")
@@ -457,12 +511,8 @@ class Client:
         current = next((e for e in now if same(e)), None)
         if current is None:
             raise CommandError("stale_target")
-        if isinstance(line, L.PressElement):
-            action = PRESS
-        elif isinstance(line, L.FocusElement):
-            action = FOCUS
-        else:
-            action = Insert(line.text)
+        if at is not None and privacy.secure_at(tree, at):
+            raise CommandError("bad_command: a password field is there; the agent never acts on those")
         if current.get("enabled") is False and action != FOCUS:
             raise CommandError("element_disabled")
         # Background mode must not steal foreground focus: a Focus action (or
@@ -478,7 +528,9 @@ class Client:
         read_back = {"role": current["role"], "title": current.get("title"), "label": current.get("label")}
         if self.cfg.mode == P.DRY_RUN:
             verb = "insert" if isinstance(action, Insert) else action
-            return {"via": "dry-run", "planned": [f"ax {verb} #{n}"], "element": read_back}
+            return {"via": "dry-run", "planned": [f"ax {verb} #{el['n']}"], "element": read_back}
+        if action is None:
+            return {"via": "noop", "element": read_back}
         via = self.b.ax.act(target, current, action)
         return {"via": via, "element": read_back}
 

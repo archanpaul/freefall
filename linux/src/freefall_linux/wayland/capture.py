@@ -36,6 +36,7 @@ class PortalCapture:
         self.image: Image.Image | None = None
         self.visible: IRect | None = None
         self.size: tuple[int, int] | None = None  # of the last frame, kept when there is none now
+        self.mismatch: str | None = None  # why the app's elements have no positions
 
     def refresh(self) -> None:
         self.image = self.visible = None
@@ -93,4 +94,12 @@ class PortalCapture:
     def place(self, windows: list[IRect | None]) -> list[Placement | None]:
         """For the accessibility walk: where the target's windows sit in the
         frame of this cycle."""
-        return placements(windows, self.visible)
+        placed = placements(windows, self.visible, self.size)
+        self.mismatch = None
+        if self.visible is not None and not any(placed):
+            sizes = ", ".join(f"{w[2]}x{w[3]}" for w in windows if w is not None) or "none"
+            self.mismatch = (
+                f"the picked window ({self.visible[2]}x{self.visible[3]}) matches no single window of the app "
+                f"({sizes}), so the brain gets a picture but no elements to act on. Was another window picked?"
+            )
+        return placed

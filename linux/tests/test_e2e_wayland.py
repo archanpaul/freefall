@@ -14,13 +14,16 @@ import time
 from pathlib import Path
 
 import pytest
+from conftest import Brain, command
 from PIL import Image
 
 from freefall_linux import protocol as P
 from freefall_linux import real
 from freefall_linux.backend import PRESS, Insert
-from freefall_linux.privacy import FullScreen, Private, element_table, plan_capture
+from freefall_linux.privacy import FullScreen, Private, control_at, element_table, plan_capture
 from freefall_linux.runner import parse_args, run
+from freefall_linux.session import Client, ClientConfig
+from freefall_linux.transport import mem_pair
 from freefall_linux.wayland.calls import Portal
 from freefall_linux.wayland.portal import SOURCE_WINDOW, PortalError
 
@@ -82,7 +85,7 @@ def test_a_session_and_its_stop_shortcut(portal):
     fake = portal()
     p = Portal.connect()
     p.register()
-    assert p.bind_stop() == "Super+Escape"
+    assert p.bind_stop() == "Press Super+Escape"
     stream, fd = p.start_cast(True)
     assert stream.source_type == SOURCE_WINDOW
     os.fstat(fd)
@@ -239,6 +242,71 @@ def test_gtk4_frames_and_elements_line_up(portal, app):
 
 
 @compositor
+def test_gtk4_controls_are_listed_and_secrets_are_not(portal, app):
+    portal("--window")
+    a = app(4, "--form")
+    r = real.build(P.BACKGROUND, a.name)
+    try:
+        assert r.how_to_stop.startswith("To stop everything: Press Super+Escape")
+        _, table = capture(r, a.name)
+        assert "hunter2" not in json.dumps(table)
+        roles = [e["role"] for e in table]
+        # The document, the entry, the search field, and a hidden field that
+        # does not say it is a password (GTK masks its text itself).
+        fields = [e for e in table if e["role"] == "field"]
+        assert len(fields) == 4, "neither of the two password fields"
+        assert roles.count("checkbox") == 2 and "link" in roles and "combobox" in roles and "slider" in roles
+        r.backends.ax.act(r.target, fields[0], Insert("Café née, from Freefall"))
+        wait_for("the document", lambda: a.state().get("document") == "Café née, from Freefall", 2.0)
+        _, table = capture(r, a.name)
+        fields = [e for e in table if e["role"] == "field"]
+        r.backends.ax.act(r.target, fields[1], Insert("Zoë"))
+        wait_for("the entry", lambda: a.state().get("entry") == "Zoë", 2.0)
+        for e in fields:
+            assert control_at(table, (e["x"] + e["w"] // 2, e["y"] + e["h"] // 2)) == e
+    finally:
+        r.close()
+
+
+def click_then_type(r, name, field_index, text):
+    """What a model often writes instead of `type #N`, through the whole client."""
+    ours, theirs = mem_pair()
+    brain = Brain(theirs)
+    cfg = ClientConfig("freefall-test/0.1", mode=P.BACKGROUND)
+    cfg.scope = Private(1, r.target, name)
+    brain.say(P.SESSION_CREATED, {"session": "s_1", "brain": "freefall/0.2"})
+    c = Client(cfg, ours, r.backends)
+    c.start(1.0)
+    assert c.capture_once(), c.log
+    for kind in (P.SESSION_CREATE, "media", P.FRAME_META):
+        brain.expect(kind)
+    table = brain.expect(P.AX_ELEMENTS)
+    e = [e for e in table["elements"] if e["role"] == "field"][field_index]
+    x, y = e["x"] + e["w"] // 2, e["y"] + e["h"] // 2
+    lines = [f"click {x} {y} left", f"type {json.dumps(text, ensure_ascii=False)}"]
+    seq = table["frame_seq"]
+    return command(
+        brain,
+        c,
+        [{"cmd_id": f"c{i}", "line": s, "frame_seq": seq, "mode": P.BACKGROUND} for i, s in enumerate(lines)],
+    )
+
+
+@compositor
+def test_a_click_and_type_lands_in_the_field_under_it(portal, app):
+    portal("--window")
+    a = app(4, "--form")
+    r = real.build(P.BACKGROUND, a.name)
+    try:
+        results = click_then_type(r, a.name, 0, "Hello from Freefall")
+        assert [x["ok"] for x in results] == [True, True], results
+        wait_for("the document", lambda: a.state().get("document") == "Hello from Freefall", 2.0)
+        assert not a.state().get("entry")
+    finally:
+        r.close()
+
+
+@compositor
 def test_gtk3_frames_show_what_just_happened(portal, app):
     portal("--window")
     a = app(3)
@@ -271,6 +339,8 @@ def test_another_window_gives_no_positions(portal, app):
         _, table = capture(r, target.name)
         (button,) = [e for e in table if e["role"] == "button" and e.get("title") == "Press me"]
         assert (button["x"], button["y"], button["w"], button["h"]) == (0, 0, 0, 0)
+        (note,) = r.notes()
+        assert "Was another window picked?" in note and "400x300" in note
     finally:
         r.close()
 

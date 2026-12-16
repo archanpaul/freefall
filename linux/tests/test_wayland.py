@@ -56,6 +56,7 @@ def test_the_stop_shortcut_needs_keys_the_compositor_bound():
         return {"shortcuts": ("a(sa{sv})", [(sid, {k: ("s", v) for k, v in props.items()})])}
 
     assert R.bound_trigger(bound("freefall-stop", trigger_description=" Super+Escape ")) == "Super+Escape"
+    assert R.bound_trigger(bound("freefall-stop", trigger_description="Press <Super>Escape")) == "Press Super+Escape"
     for bad in (
         bound("freefall-stop", trigger_description=" "),
         bound("freefall-stop"),
@@ -87,6 +88,9 @@ def test_a_window_is_not_placed_by_guesswork():
     assert R.placements([(0, 0, 640, 480), None], visible) == [None, None], "another window was picked"
     assert R.placements([(0, 0, 400, 300)], None) == [None]
     assert R.placements([(0, 0, 0, 0)], visible) == [None]
+    # Nearly as tall as the screen: its bottom is cut off the stream.
+    assert R.placements([(0, 0, 1040, 1070)], (14, 12, 1040, 1068), (1920, 1080)) == [R.Placement(14, 12, 1)]
+    assert R.placements([(0, 0, 1040, 1200)], (14, 12, 1040, 1068), (1920, 1080)) == [None]
     # A square GTK 3 window: the shadow must not pass for a scale.
     assert R.placements([(0, 0, 452, 452)], (26, 23, 400, 400)) == [R.Placement(0, 0, 1)]
 

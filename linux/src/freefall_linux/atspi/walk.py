@@ -53,6 +53,18 @@ _ROLES = {
     "caption": "text",
     "image": "image",
     "icon": "image",
+    # GTK 4's own names. It calls password fields "text box" too: only their
+    # role number tells them apart (`NodeInfo.secure`).
+    "text box": "field",
+    "search box": "field",
+    "checkbox": "checkbox",
+    "switch": "checkbox",
+    "radio": "radio",
+    "menu item checkbox": "menuitem",
+    "menu item radio": "menuitem",
+    "tab": "tab",
+    "grid cell": "cell",
+    "row": "row",
     "frame": "window",
     "window": "window",
     "dialog": "window",

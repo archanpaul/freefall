@@ -30,10 +30,11 @@ class Real:
     closers: list[Callable[[], None]] = field(default_factory=list)
     how_to_stop: str = "Press Esc twice to stop everything."
     stopped_by: Callable[[], str] = lambda: "Esc pressed twice"
+    notes: Callable[[], list[str]] = list
 
     def hooks(self, mode: str) -> RunHooks:
         """The run's hooks; acting modes refuse to start without a stop monitor."""
-        return RunHooks(self.target or FAKE_TARGET, M.require_monitor(mode, self.monitor), self.stopped_by)
+        return RunHooks(self.target or FAKE_TARGET, M.require_monitor(mode, self.monitor), self.stopped_by, self.notes)
 
     def close(self) -> None:
         for c in reversed(self.closers):
@@ -185,7 +186,7 @@ def _wayland(mode: str, private: str | None, say: Callable[[str], None]) -> Real
             raise RuntimeError(f"no frames from the compositor: {frames.error() or 'the stream is silent'}")
         ax = AtspiAx(atspi, probe, capture.place) if atspi is not None else NoAccessibility()
         how = (
-            f"Press {keys} to stop everything, or stop sharing from the top bar."
+            f"To stop everything: {keys}, or stop sharing from the top bar."
             if keys
             else ("Stop it by ending the screen share from the top bar, or with Ctrl+C here.")
         )
@@ -196,6 +197,7 @@ def _wayland(mode: str, private: str | None, say: Callable[[str], None]) -> Real
             closers,
             how,
             lambda: STOPPED_BY[reasons[0]] if reasons else "the stop shortcut",
+            lambda: [capture.mismatch] if capture.mismatch else [],
         )
     except BaseException as e:
         for c in reversed(closers):

@@ -14,6 +14,7 @@ from freefall_linux.privacy import AxNode, CapturePlan, Private, TargetBinding, 
 from freefall_linux.safety import CONFIRM_DENY, IGNORE, INTERRUPT, KEY_DOWN, KILL_ALL, MOUSE_DOWN, UserEvent
 from freefall_linux.session import Client, ClientConfig
 from freefall_linux.transport import mem_pair
+from freefall_linux.x11.input import ElementsOnly
 
 
 def button(title: str, rect, enabled: bool = True) -> AxNode:
@@ -203,6 +204,57 @@ def test_private_background_session_acts_on_the_target_without_the_pointer():
     assert res["app"] == "FixtureApp"
     assert len(res["elements"]) == 2
     assert all(b == APP for b in h.ax.reads)
+
+
+def _background(*nodes):
+    c, brain, h = make_session(P.BACKGROUND, private=True)
+    h.ax.nodes[:] = nodes
+    c.b.input = ElementsOnly()
+    assert c.capture_once()
+    for kind in ("media", "media.frame.meta", "ax.elements"):
+        brain.expect(kind)
+
+    def run(*lines):
+        cmds = [{"cmd_id": f"c{i}", "line": line, "frame_seq": 1, "mode": "background"} for i, line in enumerate(lines)]
+        return command(brain, c, cmds)
+
+    return run, h
+
+
+def _field(title, rect, **kw):
+    return AxNode(role="field", title=title, enabled=kw.pop("enabled", True), owner=APP, rect=rect, **kw)
+
+
+def test_a_background_click_acts_on_the_control_under_it():
+    run, h = _background(button("Search", (600, 300, 80, 30)), _field("Name", (300, 400, 200, 30)))
+    r = run("click 400 415 left", 'type "Ada"', 'type " L"', "click 640 315", 'type "x"')
+    assert [x["ok"] for x in r] == [True, True, True, True, False], r
+    assert [x["observed"]["via"] for x in r[:4]] == ["noop", "ax-insert", "ax-insert", "ax-press"]
+    assert r[0]["observed"]["element"]["title"] == "Name"
+    assert len(h.ax.acted) == 3 and all(a != FOCUS for _, a in h.ax.acted)
+
+
+def test_a_background_click_is_refused_when_its_target_is_not_certain():
+    run, h = _background(
+        button("Under", (100, 100, 200, 100)),
+        button("Over", (250, 150, 200, 100)),
+        _field("Off", (100, 400, 200, 30), enabled=False),
+        _field("Name", (500, 400, 200, 30)),
+        AxNode(role="field", title="Password", secure=True, enabled=True, owner=APP, rect=(600, 400, 100, 30)),
+    )
+    for line, why in (
+        ("click 10 10", "no single listed control"),
+        ("click 270 170", "no single listed control"),
+        ("click 150 415", "element_disabled"),
+        ("click 650 415", "a password field is there"),
+        ("click 520 415 right", "elements only"),
+        ("double 520 415", "elements only"),
+    ):
+        # The field clicked first must not receive the text either.
+        r = run("click 520 415", line, 'type "secret"')
+        assert r[0]["ok"] and not r[1]["ok"] and not r[2]["ok"], (line, r)
+        assert why in r[1]["error"], (line, r)
+    assert h.ax.acted == []
 
 
 def test_background_refuses_focus_stealing_element_lines_and_says_why():

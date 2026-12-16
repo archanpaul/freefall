@@ -104,6 +104,8 @@ class ElementsOnly:
     """Background and dry-run input: posts nothing, holds nothing. Drive mode
     gets `server.XTestInput`."""
 
+    elements_only = True  # the session turns clicks into element actions
+
     def name(self) -> str:
         return "at-spi"
 

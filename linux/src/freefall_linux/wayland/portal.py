@@ -11,6 +11,7 @@ portal.rs, plus where a window sits in its stream). The D-Bus calls are in
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 DESTINATION = "org.freedesktop.portal.Desktop"
@@ -90,7 +91,7 @@ def bound_trigger(results: dict) -> str:
     for sid, props in results.get("shortcuts", ("", []))[1]:
         trigger = str(props.get("trigger_description", ("s", ""))[1]).strip()
         if sid == STOP_SHORTCUT_ID and trigger:
-            return trigger
+            return re.sub(r"<(\w+)>", r"\1+", trigger)  # GNOME: "Press <Super>Escape"
     raise PortalError("no keys are bound to the stop shortcut")
 
 
@@ -122,7 +123,7 @@ def _scale(s: float) -> bool:
     return MIN_SCALE <= quarter <= MAX_SCALE and abs(s - quarter) <= 0.01 * quarter
 
 
-def _fit(window: IRect, visible: IRect) -> Placement | None:
+def _fit(window: IRect, visible: IRect, stream: tuple[int, int] | None) -> Placement | None:
     """How one accessibility window matches the visible (opaque) part of the
     stream, or None. GTK 4 counts from the visible window; GTK 3 from the
     corner of its shadow, which the stream holds from pixel 0,0."""
@@ -130,23 +131,28 @@ def _fit(window: IRect, visible: IRect) -> Placement | None:
     vx, vy, vw, vh = visible
     if w <= 0 or h <= 0:
         return None
+    # A window nearly as tall as the screen is cut off at the stream's edge.
+    cut = stream is not None and vy + vh >= stream[1]
     s = vw / w
-    if _scale(s) and abs(h * s - vh) <= TOLERANCE_PX * s:
+    if _scale(s) and (abs(h * s - vh) <= TOLERANCE_PX * s or (cut and vh < h * s <= vh + vy + TOLERANCE_PX * s)):
         return Placement(vx - x * s, vy - y * s, s)
     # A shadow is as wide on the left as on the right, and no thinner below.
     s = (vw + 2 * vx) / w
     below = h * s - vy - vh
-    if _scale(s) and vy - TOLERANCE_PX * s <= below <= 3 * max(vy, 1) + TOLERANCE_PX * s:
+    if _scale(s) and not cut and vy - TOLERANCE_PX * s <= below <= 3 * max(vy, 1) + TOLERANCE_PX * s:
         return Placement(-x * s, -y * s, s)
     return None
 
 
-def placements(windows: list[IRect | None], visible: IRect | None) -> list[Placement | None]:
+def placements(
+    windows: list[IRect | None], visible: IRect | None, stream: tuple[int, int] | None = None
+) -> list[Placement | None]:
     """For each of the target's accessibility windows, where it sits in the
     stream of the one window the user picked. The stream does not say which
     window it shows, so a window is placed only when it is the single one
-    whose size fits: no position is better than a wrong one."""
-    fits = [_fit(w, visible) if w is not None and visible is not None else None for w in windows]
+    whose size fits: no position is better than a wrong one. (The brain leaves out elements
+    without one.)"""
+    fits = [_fit(w, visible, stream) if w is not None and visible is not None else None for w in windows]
     if sum(f is not None for f in fits) != 1:
         return [None] * len(windows)
     return fits

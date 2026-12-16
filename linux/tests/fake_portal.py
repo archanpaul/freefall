@@ -113,7 +113,7 @@ class Portal:
             respond(o, 0, {"session_handle": ("s", handle)})
         elif method == "BindShortcuts":
             _, shortcuts, _, o = msg.body
-            keys = "" if "no-keys" in behave else "Super+Escape"
+            keys = "" if "no-keys" in behave else "Press <Super>Escape"  # as GNOME 51 words it
             bound = [(sid, {"trigger_description": ("s", keys)}) for sid, _ in shortcuts]
             respond(o, 0, {"shortcuts": ("a(sa{sv})", bound)})
         elif method == "SelectSources":
