@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "freefall-linux"
+version = "0.1.0"
+description = "Freefall client for Linux in Python: X11 capture, AT-SPI accessibility and input, speaking protocol v1 to a local brain"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [{ name = "Freefall contributors" }]
+classifiers = [
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+]
+# Exact pins on purpose (CONTRIBUTING.md): this client captures the screen and
+# can post input, so the dependency set is fixed and reviewed. Bump deliberately.
+# Standalone: nothing from the brain package (freefall) or clients/ is imported.
+dependencies = [
+  # The WebSocket to the brain (sync client). Same pin as the brain.
+  "websockets==15.0.1",
+  # RGB conversion, the Private-mode black canvas, downscaling and JPEG.
+  "pillow==13.0.0",
+  # X11 through libxcb (Composite, Damage, XTest, XInput2, RandR): generated
+  # from xcb-proto like the Rust client's x11rb, so calls port one to one.
+  "xcffib==1.14.0",
+  "cffi==2.1.1",
+  "pycparser==3.12",
+  # Pure-Python D-Bus: AT-SPI now, xdg-desktop-portal later.
+  "jeepney==0.9.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest==9.2.0", "iniconfig==2.3.1", "packaging==26.4", "pluggy==1.7.0", "pygments==2.21.0",
+  # tests/test_spec.py: client payloads against protocol/freefall-protocol.v1.json.
+  "jsonschema==4.26.0", "jsonschema-specifications==2025.9.1", "referencing==0.37.0",
+  "rpds-py==2026.9.1", "attrs==26.1.0", "typing-extensions==4.16.0",
+]
+
+[project.scripts]
+freefall-linux = "freefall_linux.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+# data/frame.jpg: the fake capture's 1280x800 fixture frame.
+freefall_linux = ["data/frame.jpg"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

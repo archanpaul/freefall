@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Check the Fedora packages the Linux client's X11 tests need. Prints the
+# dnf line for what is missing; never runs sudo itself.
+set -euo pipefail
+
+if ! command -v rpm >/dev/null 2>&1; then
+  echo "fedora-deps.sh checks Fedora (rpm) packages; this system has no rpm" >&2
+  exit 2
+fi
+
+# name: why
+PACKAGES=(
+  "xorg-x11-server-Xephyr: nested X server for the end-to-end test on your desktop"
+  "xorg-x11-server-Xvfb: headless X server (CI, SSH)"
+  "dbus-daemon: dbus-run-session, a throwaway session bus for the tests"
+  "at-spi2-core: the accessibility bus"
+  "python3-gobject: the GTK fixture app"
+  "gtk3: the GTK fixture app"
+  "libxcb: X11 for xcffib"
+)
+
+missing=()
+for entry in "${PACKAGES[@]}"; do
+  name=${entry%%:*}
+  if rpm -q "$name" >/dev/null 2>&1; then
+    printf 'ok       %s\n' "$name"
+  else
+    printf 'missing  %s (%s)\n' "$name" "${entry#*: }"
+    missing+=("$name")
+  fi
+done
+for tool in uv python3.12; do
+  if command -v "$tool" >/dev/null 2>&1; then
+    printf 'ok       %s\n' "$tool"
+  else
+    printf 'missing  %s\n' "$tool"
+    missing+=("$tool")
+  fi
+done
+
+if [ ${#missing[@]} -gt 0 ]; then
+  echo
+  echo "Install with:"
+  echo "  sudo dnf install ${missing[*]}"
+  exit 1
+fi
